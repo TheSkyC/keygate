@@ -1,0 +1,139 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/store"
+)
+
+func activationTermFixture(t *testing.T, s *store.Store, ctx context.Context, termDays, maxActivations int) (*model.Plan, *model.License) {
+	t.Helper()
+	suffix := time.Now().Format("150405.000000000")
+	product := &model.Product{Name: "Activation Term", Slug: "activation-term-" + suffix, Type: "desktop"}
+	if err := s.CreateProduct(ctx, product); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	plan := &model.Plan{
+		ProductID: product.ID, Name: "Activation Term", Slug: "activation-term-plan-" + suffix,
+		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: maxActivations,
+		ActivationTermDays: termDays,
+	}
+	if err := s.CreatePlan(ctx, plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	lic := &model.License{
+		ProductID: product.ID, PlanID: plan.ID, Email: "activation-term-" + suffix + "@example.com",
+		LicenseKey: "ACT-TERM-" + suffix, Status: model.StatusActive,
+	}
+	if err := s.CreateLicenseWithSubscription(ctx, lic, plan); err != nil {
+		t.Fatalf("create license: %v", err)
+	}
+	return plan, lic
+}
+
+func TestFirstActivationStartsTermOnce(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	_, lic := activationTermFixture(t, s, ctx, 2, 2)
+	if lic.ActivationTermDays != 2 {
+		t.Fatalf("license activation term = %d, want 2", lic.ActivationTermDays)
+	}
+	before, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read unactivated license: %v", err)
+	}
+	if before.ValidUntil != nil || before.ActivatedAt != nil {
+		t.Fatalf("unactivated license has activated_at=%v valid_until=%v", before.ActivatedAt, before.ValidUntil)
+	}
+
+	if err := s.ActivateWithinLimit(ctx, &model.Activation{
+		LicenseID: lic.ID, Identifier: "first-machine", IdentifierType: "device",
+	}, 2); err != nil {
+		t.Fatalf("first activation: %v", err)
+	}
+	first, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read first activation: %v", err)
+	}
+	if first.ActivatedAt == nil || first.ValidUntil == nil {
+		t.Fatalf("first activation did not set activated_at and valid_until: %v %v", first.ActivatedAt, first.ValidUntil)
+	}
+	if got := first.ValidUntil.Sub(*first.ActivatedAt); got != 48*time.Hour {
+		t.Fatalf("first term = %v, want 48h", got)
+	}
+	activatedAt, validUntil := *first.ActivatedAt, *first.ValidUntil
+
+	time.Sleep(10 * time.Millisecond)
+	if err := s.ActivateWithinLimit(ctx, &model.Activation{
+		LicenseID: lic.ID, Identifier: "second-machine", IdentifierType: "device",
+	}, 2); err != nil {
+		t.Fatalf("second activation: %v", err)
+	}
+	second, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read second activation: %v", err)
+	}
+	if second.ActivatedAt == nil || !second.ActivatedAt.Equal(activatedAt) {
+		t.Fatalf("second activation changed activated_at: got %v, want %v", second.ActivatedAt, activatedAt)
+	}
+	if second.ValidUntil == nil || !second.ValidUntil.Equal(validUntil) {
+		t.Fatalf("second activation changed valid_until: got %v, want %v", second.ValidUntil, validUntil)
+	}
+}
+
+func TestFirstActivationRecordsTimeWithoutFiniteTerm(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	_, lic := activationTermFixture(t, s, ctx, 0, 1)
+	if err := s.ActivateWithinLimit(ctx, &model.Activation{
+		LicenseID: lic.ID, Identifier: "perpetual-machine", IdentifierType: "device",
+	}, 1); err != nil {
+		t.Fatalf("activation: %v", err)
+	}
+	fresh, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read activated license: %v", err)
+	}
+	if fresh.ActivatedAt == nil {
+		t.Fatal("first activation did not record activated_at")
+	}
+	if fresh.ValidUntil != nil {
+		t.Fatalf("zero-term activation set valid_until=%v", fresh.ValidUntil)
+	}
+}
+
+func TestCreateRejectsFixedExpiryWithActivationTerm(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	suffix := time.Now().Format("150405.000000000")
+	product := &model.Product{Name: "Activation Conflict", Slug: "activation-conflict-" + suffix, Type: "desktop"}
+	if err := s.CreateProduct(ctx, product); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	plan := &model.Plan{
+		ProductID: product.ID, Name: "Activation Conflict", Slug: "activation-conflict-plan-" + suffix,
+		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: 1, ActivationTermDays: 30,
+	}
+	if err := s.CreatePlan(ctx, plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	until := time.Now().Add(24 * time.Hour)
+	lic := &model.License{
+		ProductID: product.ID, PlanID: plan.ID, Email: "activation-conflict-" + suffix + "@example.com",
+		LicenseKey: "ACT-CONFLICT-" + suffix, Status: model.StatusActive, ValidUntil: &until,
+	}
+	err := s.CreateLicenseWithSubscription(ctx, lic, plan)
+	if !errors.Is(err, store.ErrActivationTermConflict) {
+		t.Fatalf("create returned %v, want ErrActivationTermConflict", err)
+	}
+}

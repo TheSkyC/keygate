@@ -2975,10 +2975,31 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 	if count >= maxActivations {
 		return fmt.Errorf("activation limit reached")
 	}
+	firstActivation := count == 0
 
 	_, err = tx.NewInsert().Model(act).Exec(ctx)
 	if err != nil {
 		return err
+	}
+	if firstActivation {
+		// now() is the database clock and is stable for this transaction.
+		// activated_at also fences this update: a licence whose activation
+		// rows were removed later must not silently start a second term.
+		_, err = tx.NewRaw(`
+			UPDATE licenses
+			   SET activated_at = now(),
+			       valid_until = CASE
+			           WHEN activation_term_days > 0
+			           THEN now() + make_interval(days => activation_term_days)
+			           ELSE valid_until
+			       END,
+			       updated_at = now()
+			 WHERE id = ? AND activated_at IS NULL`,
+			act.LicenseID,
+		).Exec(ctx)
+		if err != nil {
+			return err
+		}
 	}
 
 	return tx.Commit()

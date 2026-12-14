@@ -193,6 +193,18 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		return nil, apperr.Internal(err)
 	}
 
+	// The first activation may have written ValidUntil from the plan's
+	// activation term. Re-read before signing: the licence read before
+	// the transaction still has the pre-activation deadline, and its
+	// token would otherwise disagree with the row that just committed.
+	if lic.ActivationTermDays > 0 {
+		fresh, err := s.store.FindLicenseByID(ctx, lic.ID)
+		if err != nil {
+			return nil, apperr.Internal(err)
+		}
+		lic = fresh
+	}
+
 	s.store.Audit(ctx, &model.AuditLog{
 		Entity: "license", EntityID: lic.ID, Action: "activated",
 		ActorType: "sdk", IPAddress: in.IPAddress,
