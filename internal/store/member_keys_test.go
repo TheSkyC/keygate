@@ -445,11 +445,12 @@ func TestChangeLicenseKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	key, removed, changed, err := s.ChangeLicenseKey(ctx, lic.ID, " free_custom ")
+	customKey := "FREE_CUSTOM_" + strings.ToUpper(lic.ID)
+	key, removed, changed, err := s.ChangeLicenseKey(ctx, lic.ID, " "+strings.ToLower(customKey)+" ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key != "FREE_CUSTOM" || !changed {
+	if key != customKey || !changed {
 		t.Fatalf("ChangeLicenseKey = %q, changed=%v", key, changed)
 	}
 	if len(removed) != 1 || removed[0].Identifier != "owner-pc" {
@@ -458,13 +459,13 @@ func TestChangeLicenseKey(t *testing.T) {
 	if _, err := s.FindLicenseByKey(ctx, lic.LicenseKey); err == nil {
 		t.Fatal("the old key still opens the licence")
 	}
-	found, err := s.FindLicenseByKey(ctx, "free_custom")
+	found, err := s.FindLicenseByKey(ctx, strings.ToLower(customKey))
 	if err != nil || found.ID != lic.ID {
 		t.Fatalf("custom key: %v", err)
 	}
 	reread, _ := s.FindLicenseByID(ctx, lic.ID)
-	if got := s.DecryptLicenseKey(reread); got != "FREE_CUSTOM" {
-		t.Fatalf("stored key reads %q, want FREE_CUSTOM", got)
+	if got := s.DecryptLicenseKey(reread); got != customKey {
+		t.Fatalf("stored key reads %q, want %s", got, customKey)
 	}
 	if _, err := s.FindLicenseByKey(ctx, aliceKey); err != nil {
 		t.Fatalf("alice's key stopped working: %v", err)
@@ -473,11 +474,11 @@ func TestChangeLicenseKey(t *testing.T) {
 		t.Fatal("alice's device went with the owner's key")
 	}
 
-	_, removed, changed, err = s.ChangeLicenseKey(ctx, lic.ID, "FREE_CUSTOM")
+	_, removed, changed, err = s.ChangeLicenseKey(ctx, lic.ID, customKey)
 	if err != nil || changed || len(removed) != 0 {
 		t.Fatalf("repeating the same key = changed %v, removed %v, err %v", changed, removed, err)
 	}
-	if err := activateFor(s, ctx, lic, "", "FREE_CUSTOM", "owner-new"); err != nil {
+	if err := activateFor(s, ctx, lic, "", customKey, "owner-new"); err != nil {
 		t.Fatalf("activate with the custom key: %v", err)
 	}
 }

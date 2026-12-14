@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -16,23 +17,24 @@ func TestChangeLicenseKey(t *testing.T) {
 		return f.call(h.ChangeLicenseKey, http.MethodPut, "/admin/licenses/"+f.licA.ID+"/key",
 			body, key, gin.Param{Key: "id", Value: f.licA.ID})
 	}
+	customKey := "FREE_CUSTOM_" + strings.ToUpper(f.licA.ID)
 
-	code, out := call(`{"license_key":" free_custom "}`, nil)
+	code, out := call(`{"license_key":" `+strings.ToLower(customKey)+` "}`, nil)
 	if code != http.StatusOK {
 		t.Fatalf("change key = %d %v", code, out)
 	}
 	data, _ := out["data"].(map[string]any)
-	if data["license_key"] != "FREE_CUSTOM" || data["changed"] != true {
+	if data["license_key"] != customKey || data["changed"] != true {
 		t.Fatalf("change response = %v", data)
 	}
 	if _, err := f.s.FindLicenseByKey(f.ctx, f.licA.LicenseKey); err == nil {
 		t.Fatal("the old key still opens the license")
 	}
-	if found, err := f.s.FindLicenseByKey(f.ctx, "free_custom"); err != nil || found.ID != f.licA.ID {
+	if found, err := f.s.FindLicenseByKey(f.ctx, strings.ToLower(customKey)); err != nil || found.ID != f.licA.ID {
 		t.Fatalf("look up custom key: %v", err)
 	}
 
-	code, out = call(`{"license_key":"FREE_CUSTOM"}`, nil)
+	code, out = call(`{"license_key":"`+customKey+`"}`, nil)
 	if code != http.StatusOK {
 		t.Fatalf("repeat custom key = %d %v", code, out)
 	}
@@ -45,7 +47,7 @@ func TestChangeLicenseKey(t *testing.T) {
 	if code != http.StatusConflict || errCode(out) != "LICENSE_KEY_CONFLICT" {
 		t.Fatalf("conflicting key = %d %v, want 409 LICENSE_KEY_CONFLICT", code, out)
 	}
-	if _, err := f.s.FindLicenseByKey(f.ctx, "FREE_CUSTOM"); err != nil {
+	if _, err := f.s.FindLicenseByKey(f.ctx, customKey); err != nil {
 		t.Fatalf("a conflicting change moved the original key: %v", err)
 	}
 
