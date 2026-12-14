@@ -2737,8 +2737,11 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		// ValidUntil sets an explicit expiry (RFC 3339). Empty means the
 		// plan decides: trial plans get now+trial_days, everything else
 		// is perpetual. When set it wins over the trial default.
-		ValidUntil string `json:"valid_until"`
-		Quantity   *int   `json:"quantity"`
+		ValidUntil  string `json:"valid_until"`
+		Quantity    *int   `json:"quantity"`
+		KeyMode     string `json:"key_mode"`
+		KeyValue    string `json:"key_value"`
+		KeyTemplate string `json:"key_template"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "product_id, plan_id, and email are required")
@@ -2825,9 +2828,13 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		return
 	}
 
-	key, err := h.Store.NewLicenseKey(c, req.ProductID)
+	key, err := resolveLicenseCreateKey(c, h.Store, req.ProductID, req.KeyMode, req.KeyValue, req.KeyTemplate, "", 1, 1)
 	if err != nil {
-		response.Internal(c, err)
+		if isLicenseKeyInputError(err) {
+			response.BadRequest(c, err.Error())
+		} else {
+			response.Internal(c, err)
+		}
 		return
 	}
 
@@ -2901,6 +2908,10 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 			response.NotFound(c, "plan not found")
 			return
 		}
+		if store.IsUniqueViolation(err) {
+			response.Conflict(c, "LICENSE_KEY_CONFLICT", "this license key already exists", nil)
+			return
+		}
 		response.Internal(c, err)
 		return
 	}
@@ -2908,6 +2919,9 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 	changes := map[string]any{"email": req.Email, "plan_id": req.PlanID}
 	if quantity > 1 {
 		changes["quantity"] = quantity
+	}
+	if strings.TrimSpace(req.KeyMode) != "" && strings.ToLower(strings.TrimSpace(req.KeyMode)) != licenseKeyModeRandom {
+		changes["key_mode"] = strings.ToLower(strings.TrimSpace(req.KeyMode))
 	}
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "license", EntityID: l.ID, Action: "created",
