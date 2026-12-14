@@ -1181,6 +1181,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		// ("no grace", "no timeout") stay distinguishable. Before, a
 		// zero-grace plan could only be made with a second PUT.
 		GraceDays            *int   `json:"grace_days"`
+		ActivationTermDays   int    `json:"activation_term_days"`
 		StripePriceID        string `json:"stripe_price_id"`
 		UpdatesDays          int    `json:"updates_days"`
 		RenewalDays          int    `json:"renewal_days"`
@@ -1250,13 +1251,18 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 			floatingTimeout = *req.FloatingTimeout
 		}
 	}
+	if req.ActivationTermDays > 0 && req.LicenseType != "perpetual" {
+		response.BadRequest(c, "activation_term_days is only available on perpetual plans")
+		return
+	}
 	if err := validatePlanNumericBounds(planBounds{
-		MaxActivations:  req.MaxActivations,
-		MaxSeats:        req.MaxSeats,
-		TrialDays:       req.TrialDays,
-		GraceDays:       graceDays,
-		FloatingTimeout: floatingTimeout,
-		TokenTTLDays:    req.TokenTTLDays,
+		MaxActivations:     req.MaxActivations,
+		MaxSeats:           req.MaxSeats,
+		TrialDays:          req.TrialDays,
+		GraceDays:          graceDays,
+		FloatingTimeout:    floatingTimeout,
+		TokenTTLDays:       req.TokenTTLDays,
+		ActivationTermDays: req.ActivationTermDays,
 	}); err != nil {
 		response.BadRequest(c, err.Error())
 		return
@@ -1357,6 +1363,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		MaxSeats:             req.MaxSeats,
 		TrialDays:            req.TrialDays,
 		GraceDays:            graceDays,
+		ActivationTermDays:   req.ActivationTermDays,
 		StripePriceID:        req.StripePriceID,
 		UpdatesDays:          maint.UpdatesDays,
 		RenewalDays:          maint.RenewalDays,
@@ -1443,6 +1450,7 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		MaxSeats             *int    `json:"max_seats"`
 		TrialDays            *int    `json:"trial_days"`
 		GraceDays            *int    `json:"grace_days"`
+		ActivationTermDays   *int    `json:"activation_term_days"`
 		StripePriceID        *string `json:"stripe_price_id"`
 		UpdatesDays          *int    `json:"updates_days"`
 		RenewalDays          *int    `json:"renewal_days"`
@@ -1597,8 +1605,9 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	check := planBounds{
 		MaxActivations: p.MaxActivations, MaxSeats: p.MaxSeats,
 		TrialDays: p.TrialDays, GraceDays: p.GraceDays,
-		FloatingTimeout: p.FloatingTimeout,
-		TokenTTLDays:    p.TokenTTLDays,
+		FloatingTimeout:    p.FloatingTimeout,
+		TokenTTLDays:       p.TokenTTLDays,
+		ActivationTermDays: p.ActivationTermDays,
 	}
 	if req.MaxActivations != nil {
 		check.MaxActivations = *req.MaxActivations
@@ -1617,6 +1626,9 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	}
 	if req.TokenTTLDays != nil {
 		check.TokenTTLDays = *req.TokenTTLDays
+	}
+	if req.ActivationTermDays != nil {
+		check.ActivationTermDays = *req.ActivationTermDays
 	}
 	if err := validatePlanNumericBounds(check); err != nil {
 		response.BadRequest(c, err.Error())
@@ -1681,6 +1693,23 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	if req.GraceDays != nil {
 		p.GraceDays = *req.GraceDays
 		cols = append(cols, "grace_days")
+	}
+	activationTermDays := p.ActivationTermDays
+	if req.ActivationTermDays != nil {
+		activationTermDays = *req.ActivationTermDays
+	}
+	if licenseType != "perpetual" {
+		if req.ActivationTermDays != nil && *req.ActivationTermDays != 0 {
+			response.BadRequest(c, "activation_term_days is only available on perpetual plans")
+			return
+		}
+		// Retiring the perpetual type clears the field with it, just
+		// as the interval and maintenance terms are cleared.
+		activationTermDays = 0
+	}
+	if req.ActivationTermDays != nil || licenseType != stored.LicenseType {
+		p.ActivationTermDays = activationTermDays
+		cols = append(cols, "activation_term_days")
 	}
 	purchasePrice := p.StripePriceID
 	if req.StripePriceID != nil {
@@ -2305,12 +2334,13 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 // bounds are sized to "more than any plausible plan" so legitimate
 // callers don't trip them.
 type planBounds struct {
-	MaxActivations  int
-	MaxSeats        int
-	TrialDays       int
-	GraceDays       int
-	FloatingTimeout int // minutes
-	TokenTTLDays    int // 0 = server default
+	MaxActivations     int
+	MaxSeats           int
+	TrialDays          int
+	GraceDays          int
+	ActivationTermDays int
+	FloatingTimeout    int // minutes
+	TokenTTLDays       int // 0 = server default
 }
 
 // perSeatFields are the fields that sell a plan by the seat.
@@ -2370,6 +2400,10 @@ func validatePlanNumericBounds(b planBounds) error {
 		return fmt.Errorf("grace_days cannot be negative")
 	case b.GraceDays > 365:
 		return fmt.Errorf("grace_days cannot exceed 365")
+	case b.ActivationTermDays < 0:
+		return fmt.Errorf("activation_term_days cannot be negative")
+	case b.ActivationTermDays > 3650:
+		return fmt.Errorf("activation_term_days cannot exceed 3650")
 	case b.FloatingTimeout < 0:
 		return fmt.Errorf("floating_timeout cannot be negative")
 	case b.FloatingTimeout > 1440:
@@ -2776,6 +2810,10 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		if errors.Is(err, store.ErrPlanChanged) {
 			response.Conflict(c, "PLAN_CHANGED",
 				"the plan's license type changed while this license was being created; reload and try again", nil)
+			return
+		}
+		if errors.Is(err, store.ErrActivationTermConflict) {
+			response.BadRequest(c, "valid_until must be empty on a plan whose term starts at first activation")
 			return
 		}
 		if errors.Is(err, sql.ErrNoRows) {
