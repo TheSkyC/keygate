@@ -69,6 +69,8 @@ import { type TranslationKeys, useI18n } from "@/i18n"
 import {
   type AdminSeat,
   admin,
+  type DeviceSeat,
+  type DeviceSeatStatus,
   errorCode,
   errorDetails,
   type License,
@@ -80,6 +82,9 @@ import {
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
 
 type LicenseKeyMode = "random" | "exact" | "template"
+type DeviceSeatFilter = DeviceSeatStatus | "all"
+
+const DEVICE_SEAT_FILTERS: DeviceSeatFilter[] = ["all", "active", "expired", "revoked"]
 
 type CreateLicenseSubmission =
   | {
@@ -197,6 +202,24 @@ function localDateValue(iso: string): string {
   const d = new Date(iso)
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function localDateTimeValue(iso: string): string {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function formatDeviceSeatNo(seatNo: number): string {
+  return `#${String(seatNo).padStart(3, "0")}`
+}
+
+function formatRemainingTime(seconds: number, locale: string): string {
+  if (seconds <= 0) return "-"
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" })
+  if (seconds >= 86400) return rtf.format(-Math.floor(seconds / 86400), "day")
+  if (seconds >= 3600) return rtf.format(-Math.floor(seconds / 3600), "hour")
+  return rtf.format(-Math.max(1, Math.ceil(seconds / 60)), "minute")
 }
 
 export default function LicensesPage() {
@@ -1128,6 +1151,9 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <TabsList className="shrink-0">
               <TabsTrigger value="info">{t("licenses.info")}</TabsTrigger>
               <TabsTrigger value="usage">{t("licenses.usage")}</TabsTrigger>
+              {lic.activation_term_scope === "device" && (
+                <TabsTrigger value="device-seats">{t("licenses.deviceSeats")}</TabsTrigger>
+              )}
               <TabsTrigger value="seats">{t("licenses.seats")}</TabsTrigger>
             </TabsList>
 
@@ -1624,6 +1650,12 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <TabsContent value="usage" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
               <UsageTab licenseId={id} />
             </TabsContent>
+
+            {lic.activation_term_scope === "device" && (
+              <TabsContent value="device-seats" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
+                <DeviceSeatsTab licenseId={id} />
+              </TabsContent>
+            )}
 
             <TabsContent value="seats" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
               <SeatsTab
@@ -2221,6 +2253,419 @@ function SeatsTab({
               {asking?.action === "reissue"
                 ? t("licenses.rotateKey")
                 : t(asking?.seat.accepted_at ? "portal.removeMember" : "portal.cancelInvite")}
+            </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+// DeviceSeatsTab manages the durable activation slots of a shared key.
+// Unlike the member seats above, these rows never disappear: expired and
+// revoked seats keep counting toward the plan's device limit.
+function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
+  const { t, locale } = useI18n()
+  const qc = useQueryClient()
+  const [filter, setFilter] = useState<DeviceSeatFilter>("all")
+  const pg = useServerPagination(20, [filter])
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ["admin", "license-device-seats", licenseId, filter, pg.page, pg.pageSize],
+    queryFn: () => admin.getLicenseDeviceSeats(licenseId, { ...pg.params, status: filter }),
+  })
+
+  const [deadlineSeat, setDeadlineSeat] = useState<DeviceSeat | null>(null)
+  const [deadlineValue, setDeadlineValue] = useState("")
+  const [deadlineNote, setDeadlineNote] = useState("")
+  const [deadlineError, setDeadlineError] = useState("")
+  const [confirmRevoke, setConfirmRevoke] = useState<DeviceSeat | null>(null)
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["admin", "license-device-seats", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "license", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "licenses"] })
+  }
+  const deviceSeatError = (e: Error) =>
+    errorCode(e) === "DEVICE_SEAT_NOT_FOUND" ? t("licenses.deviceSeatsGone") : e.message
+
+  const setDeadlineMut = useMutation({
+    mutationFn: (vars: { seat: DeviceSeat; validUntil: string; note: string }) =>
+      admin.setDeviceSeatValidUntil(licenseId, vars.seat.id, {
+        valid_until: vars.validUntil,
+        note: vars.note,
+      }),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      setDeadlineSeat(null)
+      setDeadlineError("")
+      showToast(t("licenses.deviceSeatsDeadlineSaved"), "success")
+    },
+    onError: (e: Error) => showToast(deviceSeatError(e), "error"),
+  })
+  const extendMut = useMutation({
+    mutationFn: (vars: { seat: DeviceSeat; minutes: number }) =>
+      admin.extendDeviceSeat(licenseId, vars.seat.id, { minutes: vars.minutes }),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      showToast(t("licenses.deviceSeatsExtended"), "success")
+    },
+    onError: (e: Error) => showToast(deviceSeatError(e), "error"),
+  })
+  const revokeMut = useMutation({
+    mutationFn: (seat: DeviceSeat) => admin.revokeDeviceSeat(licenseId, seat.id),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      setConfirmRevoke(null)
+      showToast(t("licenses.deviceSeatsRevoked"), "success")
+    },
+    onError: (e: Error) => showToast(deviceSeatError(e), "error"),
+  })
+  const restoreMut = useMutation({
+    mutationFn: (seat: DeviceSeat) => admin.restoreDeviceSeat(licenseId, seat.id),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      showToast(t("licenses.deviceSeatsRestored"), "success")
+    },
+    onError: (e: Error) => showToast(deviceSeatError(e), "error"),
+  })
+  const mutating = setDeadlineMut.isPending || extendMut.isPending || revokeMut.isPending || restoreMut.isPending
+
+  const filterLabel = (value: DeviceSeatFilter): string => {
+    switch (value) {
+      case "active":
+        return t("licenses.deviceSeatsFilterActive")
+      case "expired":
+        return t("licenses.deviceSeatsFilterExpired")
+      case "revoked":
+        return t("licenses.deviceSeatsFilterRevoked")
+      default:
+        return t("licenses.deviceSeatsFilterAll")
+    }
+  }
+  const openDeadline = (seat: DeviceSeat) => {
+    setDeadlineSeat(seat)
+    setDeadlineValue(localDateTimeValue(seat.valid_until))
+    setDeadlineNote(seat.expiry_note ?? "")
+    setDeadlineError("")
+  }
+  const submitDeadline = () => {
+    if (!deadlineSeat || setDeadlineMut.isPending) return
+    const deadline = new Date(deadlineValue)
+    if (
+      !deadlineValue ||
+      Number.isNaN(deadline.getTime()) ||
+      deadline.getUTCFullYear() < 2000 ||
+      deadline.getUTCFullYear() > 2200
+    ) {
+      setDeadlineError(t("licenses.deviceSeatsDeadlineInvalid"))
+      return
+    }
+    setDeadlineError("")
+    setDeadlineMut.mutate({ seat: deadlineSeat, validUntil: deadline.toISOString(), note: deadlineNote.trim() })
+  }
+  const remainingLabel = (seat: DeviceSeat) =>
+    seat.status === "active" ? formatRemainingTime(seat.remaining_seconds, locale) : "-"
+
+  if (isLoading && !data) return <div className="h-32 animate-pulse rounded-lg bg-muted" />
+  if (error && !data) {
+    return (
+      <div role="alert" className="space-y-3 py-4">
+        <p className="text-sm text-destructive">{error.message}</p>
+        <Button variant="outline" onClick={() => refetch()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          {t("common.retry")}
+        </Button>
+      </div>
+    )
+  }
+
+  const summary = data?.summary ?? {
+    capacity: 0,
+    consumed: 0,
+    available: 0,
+    active: 0,
+    expired: 0,
+    revoked: 0,
+  }
+  const summaryCards = [
+    { label: t("licenses.deviceSeatsSummaryCapacity"), value: summary.capacity },
+    { label: t("licenses.deviceSeatsSummaryConsumed"), value: summary.consumed },
+    { label: t("licenses.deviceSeatsSummaryAvailable"), value: summary.available },
+    { label: t("licenses.deviceSeatsSummaryActive"), value: summary.active },
+    { label: t("licenses.deviceSeatsSummaryExpired"), value: summary.expired },
+    { label: t("licenses.deviceSeatsSummaryRevoked"), value: summary.revoked },
+  ]
+  const { items: seats, total, totalPages } = pg.from(data, data?.device_seats)
+
+  return (
+    <div className="space-y-4 pt-2">
+      <div className="space-y-1">
+        <h3 className="font-semibold">{t("licenses.deviceSeats")}</h3>
+        <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsHint")}</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {summaryCards.map((item) => (
+          <Card key={item.label}>
+            <CardContent className="p-3">
+              <p className="text-xs text-muted-foreground">{item.label}</p>
+              <p className="mt-1 text-lg font-semibold">{item.value}</p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <fieldset className="m-0 flex min-w-0 flex-wrap gap-1.5 border-0 p-0" aria-label={t("licenses.deviceSeats")}>
+          {DEVICE_SEAT_FILTERS.map((value) => (
+            <Button
+              key={value}
+              type="button"
+              size="sm"
+              variant={filter === value ? "default" : "outline"}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {filterLabel(value)}
+            </Button>
+          ))}
+        </fieldset>
+        <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsExtendHint")}</p>
+      </div>
+
+      {seats.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("licenses.deviceSeatsEmpty")}</p>
+      ) : (
+        <div className="space-y-2">
+          {seats.map((seat) => {
+            const seatName = formatDeviceSeatNo(seat.seat_no)
+            return (
+              <Card key={seat.id}>
+                <CardContent className="p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-semibold">{seatName}</span>
+                        <Badge className={statusColor(seat.status)}>
+                          {t(`status.${seat.status}` as TranslationKeys)}
+                        </Badge>
+                      </div>
+                      <p className="break-words text-sm">
+                        <span className="text-muted-foreground">{t("licenses.deviceSeatsDeviceLabel")}: </span>
+                        <span className="font-medium">{seat.device_label || "-"}</span>
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {t("licenses.deviceSeatsDeviceRef")}:{" "}
+                        <code className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{seat.device_ref}</code>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mutating}
+                        onClick={() => openDeadline(seat)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {t("licenses.deviceSeatsSetDeadline")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mutating}
+                        onClick={() => extendMut.mutate({ seat, minutes: 60 })}
+                      >
+                        {t("licenses.deviceSeatsExtendOneHour")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mutating}
+                        onClick={() => extendMut.mutate({ seat, minutes: 1440 })}
+                      >
+                        {t("licenses.deviceSeatsExtendOneDay")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mutating}
+                        onClick={() => extendMut.mutate({ seat, minutes: 2880 })}
+                      >
+                        {t("licenses.deviceSeatsExtendTwoDays")}
+                      </Button>
+                      {seat.status === "revoked" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={mutating}
+                          onClick={() => restoreMut.mutate(seat)}
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          {t("licenses.deviceSeatsRestore")}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="text-destructive"
+                          disabled={mutating}
+                          onClick={() => setConfirmRevoke(seat)}
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          {t("licenses.revoke")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <Separator className="my-3" />
+
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsActivatedAt")}</dt>
+                      <dd className="mt-0.5">{formatDate(seat.activated_at)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.validUntil")}</dt>
+                      <dd className="mt-0.5">{formatDate(seat.valid_until)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsRemaining")}</dt>
+                      <dd className="mt-0.5">{remainingLabel(seat)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsExpirySource")}</dt>
+                      <dd className="mt-0.5">
+                        {t(
+                          seat.expiry_source === "manual"
+                            ? "licenses.deviceSeatsSourceManual"
+                            : "licenses.deviceSeatsSourceAutomatic",
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.lastVerified")}</dt>
+                      <dd className="mt-0.5">{formatDate(seat.last_verified_at)}</dd>
+                    </div>
+                    <div className="col-span-2 sm:col-span-3">
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsNote")}</dt>
+                      <dd className="mt-0.5 whitespace-pre-wrap break-words">{seat.expiry_note || "-"}</dd>
+                    </div>
+                  </dl>
+                </CardContent>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+
+      {total > pg.pageSize && (
+        <DataTablePagination
+          page={pg.page}
+          totalPages={totalPages}
+          total={total}
+          pageSize={pg.pageSize}
+          onPageChange={pg.setPage}
+          onPageSizeChange={pg.setPageSize}
+        />
+      )}
+
+      <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsRestoreHint")}</p>
+      <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsOfflineNote")}</p>
+
+      <Dialog
+        open={!!deadlineSeat}
+        onOpenChange={(open) => {
+          if (!open && !setDeadlineMut.isPending) setDeadlineSeat(null)
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("licenses.deviceSeatsSetDeadlineTitle", {
+                seat: deadlineSeat ? formatDeviceSeatNo(deadlineSeat.seat_no) : "",
+              })}
+            </DialogTitle>
+            <DialogDescription>{t("licenses.deviceSeatsSetDeadlineDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="device-seat-deadline">{t("licenses.deviceSeatsDeadline")}</Label>
+              <Input
+                id="device-seat-deadline"
+                type="datetime-local"
+                min="2000-01-01T00:00"
+                max="2200-12-31T23:59"
+                value={deadlineValue}
+                onChange={(e) => setDeadlineValue(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="device-seat-note">{t("licenses.deviceSeatsDeadlineNote")}</Label>
+              <Input
+                id="device-seat-note"
+                maxLength={500}
+                value={deadlineNote}
+                onChange={(e) => setDeadlineNote(e.target.value)}
+              />
+            </div>
+            {deadlineError && (
+              <p role="alert" className="text-xs text-destructive">
+                {deadlineError}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={setDeadlineMut.isPending}
+              onClick={() => setDeadlineSeat(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button type="button" disabled={setDeadlineMut.isPending || !deadlineValue} onClick={submitDeadline}>
+              {setDeadlineMut.isPending ? t("common.loading") : t("common.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={!!confirmRevoke}
+        onOpenChange={(open) => {
+          if (!open && !revokeMut.isPending) setConfirmRevoke(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("licenses.deviceSeatsRevokeTitle", {
+                seat: confirmRevoke ? formatDeviceSeatNo(confirmRevoke.seat_no) : "",
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t("licenses.deviceSeatsRevokeDesc")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex justify-end gap-2">
+            <AlertDialogCancel disabled={revokeMut.isPending}>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              disabled={revokeMut.isPending}
+              onClick={(e) => {
+                e.preventDefault()
+                if (confirmRevoke && !revokeMut.isPending) revokeMut.mutate(confirmRevoke)
+              }}
+            >
+              {revokeMut.isPending ? t("common.loading") : t("licenses.revoke")}
             </AlertDialogAction>
           </div>
         </AlertDialogContent>
