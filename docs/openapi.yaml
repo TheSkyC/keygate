@@ -3508,11 +3508,11 @@ paths:
                 key_value:
                   type: string
                   maxLength: 128
-                  description: Required for `key_mode: exact`; otherwise omitted.
+                  description: "Required for `key_mode: exact`; otherwise omitted."
                 key_template:
                   type: string
                   maxLength: 128
-                  description: Required for `key_mode: template`; otherwise omitted.
+                  description: "Required for `key_mode: template`; otherwise omitted."
             example:
               product_id: 6f1c2e8a-1b2c-4d5e-8f90-1a2b3c4d5e6f
               plan_id: 0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
