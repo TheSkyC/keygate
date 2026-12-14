@@ -110,6 +110,48 @@ func TestFirstActivationRecordsTimeWithoutFiniteTerm(t *testing.T) {
 	}
 }
 
+func TestReleasingAllDevicesDoesNotRestartTerm(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	_, lic := activationTermFixture(t, s, ctx, 2, 1)
+	firstActivation := &model.Activation{
+		LicenseID: lic.ID, Identifier: "first-machine", IdentifierType: "device",
+	}
+	if err := s.ActivateWithinLimit(ctx, firstActivation, 1); err != nil {
+		t.Fatalf("first activation: %v", err)
+	}
+	before, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read first activation: %v", err)
+	}
+	if before.ActivatedAt == nil || before.ValidUntil == nil {
+		t.Fatalf("first activation did not write its term: %v %v", before.ActivatedAt, before.ValidUntil)
+	}
+	activatedAt, validUntil := *before.ActivatedAt, *before.ValidUntil
+
+	if err := s.DeleteActivation(ctx, firstActivation.ID); err != nil {
+		t.Fatalf("release first machine: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := s.ActivateWithinLimit(ctx, &model.Activation{
+		LicenseID: lic.ID, Identifier: "second-machine", IdentifierType: "device",
+	}, 1); err != nil {
+		t.Fatalf("activation after release: %v", err)
+	}
+	after, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read activation after release: %v", err)
+	}
+	if after.ActivatedAt == nil || !after.ActivatedAt.Equal(activatedAt) {
+		t.Fatalf("activation after release changed activated_at: got %v, want %v", after.ActivatedAt, activatedAt)
+	}
+	if after.ValidUntil == nil || !after.ValidUntil.Equal(validUntil) {
+		t.Fatalf("activation after release changed valid_until: got %v, want %v", after.ValidUntil, validUntil)
+	}
+}
+
 func TestCreateRejectsFixedExpiryWithActivationTerm(t *testing.T) {
 	s := setupTestDB(t)
 	defer s.Close()
