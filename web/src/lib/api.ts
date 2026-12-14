@@ -562,6 +562,31 @@ export const admin = {
   removeLicenseSeat: (licenseId: string, seatId: string) =>
     del<{ status: string }>(`/admin/licenses/${licenseId}/seats/${seatId}`),
 
+  getLicenseDeviceSeats: (
+    id: string,
+    params?: { status?: DeviceSeatStatus | "all"; limit?: number; offset?: number },
+  ) => {
+    const q = new URLSearchParams()
+    if (params?.status) q.set("status", params.status)
+    if (params?.limit) q.set("limit", String(params.limit))
+    if (params?.offset) q.set("offset", String(params.offset))
+    return get<{
+      device_seats: DeviceSeat[]
+      summary: DeviceSeatSummary
+      total: number
+      limit: number
+      offset: number
+    }>(`/admin/licenses/${id}/device-seats?${q}`)
+  },
+  setDeviceSeatValidUntil: (licenseId: string, seatId: string, data: { valid_until: string; note?: string }) =>
+    patch<DeviceSeat>(`/admin/licenses/${licenseId}/device-seats/${seatId}`, data),
+  extendDeviceSeat: (licenseId: string, seatId: string, data: { minutes: number; note?: string }) =>
+    post<DeviceSeat>(`/admin/licenses/${licenseId}/device-seats/${seatId}/extend`, data),
+  revokeDeviceSeat: (licenseId: string, seatId: string, note?: string) =>
+    post<DeviceSeat>(`/admin/licenses/${licenseId}/device-seats/${seatId}/revoke`, note ? { note } : {}),
+  restoreDeviceSeat: (licenseId: string, seatId: string, note?: string) =>
+    post<DeviceSeat>(`/admin/licenses/${licenseId}/device-seats/${seatId}/restore`, note ? { note } : {}),
+
   getAnalytics: (params?: { product_id?: string; from?: string; to?: string; granularity?: string }) => {
     const q = new URLSearchParams()
     if (params?.product_id) q.set("product_id", params.product_id)
@@ -871,6 +896,9 @@ export interface Plan {
   // ends, instead of expiring. Absent = the trial expires.
   trial_fallback_plan_id?: string
   grace_days: number
+  // Where a finite activation term starts: once for the whole licence, or
+  // independently for each device seat on a shared key.
+  activation_term_scope: ActivationTermScope
   // Perpetual plans only: a positive value starts a finite term on the
   // licence's first successful activation. 0 disables activation-based
   // expiry. Issued licences keep the term they were created with.
@@ -916,6 +944,8 @@ export interface License {
   // update a payment method for.
   stripe_subscription_id?: string
   status: string
+  // Frozen from the plan when the licence is issued.
+  activation_term_scope: ActivationTermScope
   activation_term_minutes: number
   // Whole-day representation kept for older API clients.
   activation_term_days: number
@@ -958,6 +988,38 @@ export interface License {
   activations?: Activation[]
   seats?: Seat[]
   addons?: LicenseAddon[]
+}
+
+export type ActivationTermScope = "license" | "device"
+export type DeviceSeatStatus = "active" | "expired" | "revoked"
+
+export interface DeviceSeat {
+  id: string
+  license_id: string
+  seat_no: number
+  device_ref: string
+  identifier_type: string
+  device_label?: string
+  activation_term_minutes: number
+  activated_at: string
+  valid_until: string
+  expiry_source: "automatic" | "manual"
+  expiry_note?: string
+  revoked_at?: string
+  last_verified_at?: string
+  created_at: string
+  updated_at: string
+  status: DeviceSeatStatus
+  remaining_seconds: number
+}
+
+export interface DeviceSeatSummary {
+  capacity: number
+  consumed: number
+  available: number
+  active: number
+  expired: number
+  revoked: number
 }
 
 export interface LicenseBatchCreateRequest {
