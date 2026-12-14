@@ -11,6 +11,7 @@ interface AuthUser {
   avatar_url: string
   is_admin: boolean
   role: string // "owner" | "admin" | "user"
+  password_set: boolean
 }
 
 interface AuthContextType {

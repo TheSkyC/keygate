@@ -171,6 +171,7 @@ export const setup = {
   initialize: (body: {
     admin_name: string
     admin_email: string
+    admin_password?: string
     site_name: string
     product_name: string
     product_slug: string
@@ -180,10 +181,23 @@ export const setup = {
 
 export const auth = {
   me: () =>
-    get<{ id: string; email: string; name: string; avatar_url: string; is_admin: boolean; role: string }>("/portal/me"),
-  providers: () => get<{ dev_login: boolean; otp: boolean }>("/auth/providers"),
+    get<{
+      id: string
+      email: string
+      name: string
+      avatar_url: string
+      is_admin: boolean
+      role: string
+      password_set: boolean
+    }>("/portal/me"),
+  providers: () => get<{ dev_login: boolean; otp: boolean; password: boolean }>("/auth/providers"),
   logout: () => post<void>("/auth/logout"),
   devLogin: (email: string, name: string) => post<{ status: string }>("/auth/dev-login", { email, name }),
+  passwordLogin: (email: string, password: string) =>
+    post<{ status: string; email: string; name: string; is_admin: boolean; role: string }>("/auth/password/login", {
+      email,
+      password,
+    }),
   otpSend: (email: string) => post<{ status: string }>("/auth/otp/send", { email }),
   otpVerify: (email: string, code: string) =>
     post<{ status: string; email: string; name: string; is_admin: boolean; role: string }>("/auth/otp/verify", {
@@ -248,6 +262,8 @@ export const portal = {
   listPlans: (productId: string) => get<{ plans: Plan[] }>(`/portal/plans?product_id=${productId}`),
   updateProfile: (data: { name: string }) =>
     put<{ id: string; email: string; name: string; avatar_url: string; role: string }>("/portal/profile", data),
+  setPassword: (data: { current_password?: string; new_password: string }) =>
+    put<{ status: string; password_set: boolean }>("/portal/password", data),
   recordUsage: (data: { license_key: string; feature: string; quantity?: number }) =>
     post<{ status?: string }>("/portal/usage", data),
   quotaStatus: (data: { license_key: string; feature: string }) =>

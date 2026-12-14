@@ -29,6 +29,8 @@ export default function SetupPage() {
 
   const [adminName, setAdminName] = useState("")
   const [adminEmail, setAdminEmail] = useState("")
+  const [adminPassword, setAdminPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
   const [siteName, setSiteName] = useState("")
   const [productName, setProductName] = useState("")
   const [productSlug, setProductSlug] = useState("")
@@ -42,12 +44,25 @@ export default function SetupPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setSaving(true)
     setError("")
+    if (Array.from(adminPassword).length < 12) {
+      setError(t("setup.passwordMinLength"))
+      return
+    }
+    if (new TextEncoder().encode(adminPassword).length > 72) {
+      setError(t("setup.passwordTooLong"))
+      return
+    }
+    if (adminPassword !== confirmPassword) {
+      setError(t("setup.passwordMismatch"))
+      return
+    }
+    setSaving(true)
     try {
       await setup.initialize({
         admin_name: adminName,
         admin_email: adminEmail,
+        admin_password: adminPassword,
         site_name: siteName,
         product_name: productName,
         product_slug: productSlug,
@@ -103,6 +118,33 @@ export default function SetupPage() {
                   />
                   <p className="text-xs text-muted-foreground">{t("setup.emailHint")}</p>
                 </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="admin-password">{t("setup.password")}</Label>
+                    <Input
+                      id="admin-password"
+                      type="password"
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={12}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="admin-password-confirm">{t("setup.confirmPassword")}</Label>
+                    <Input
+                      id="admin-password-confirm"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={12}
+                      required
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{t("setup.passwordHint")}</p>
                 <div className="space-y-1.5">
                   <Label htmlFor="site-name">{t("setup.siteName")}</Label>
                   <Input

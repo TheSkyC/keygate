@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Key, Mail, Pencil, Shield, User, X } from "lucide-react"
+import { Check, Key, LockKeyhole, Mail, Pencil, Shield, User, X } from "lucide-react"
 import { useState } from "react"
 import { showToast } from "@/components/toast"
 import { Badge } from "@/components/ui/badge"
@@ -18,6 +18,9 @@ export default function PortalAccountPage() {
   const qc = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState("")
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
 
   const { data, isLoading } = useQuery({
     queryKey: ["portal", "licenses"],
@@ -35,6 +38,23 @@ export default function PortalAccountPage() {
     onError: (e: Error) => showToast(e.message, "error"),
   })
 
+  const passwordMut = useMutation({
+    mutationFn: () =>
+      portal.setPassword({
+        ...(user?.password_set ? { current_password: currentPassword } : {}),
+        new_password: newPassword,
+      }),
+    onSuccess: () => {
+      setCurrentPassword("")
+      setNewPassword("")
+      setConfirmPassword("")
+      refetch()
+      qc.invalidateQueries({ queryKey: ["portal"] })
+      showToast(t("portal.passwordSaved"), "success")
+    },
+    onError: (e: Error) => showToast(e.message, "error"),
+  })
+
   const licenses = data?.licenses || []
   const activeLicenses = licenses.filter((l) => l.status === "active" || l.status === "trialing")
 
@@ -46,6 +66,23 @@ export default function PortalAccountPage() {
   const cancelEdit = () => {
     setEditing(false)
     setName("")
+  }
+
+  const submitPassword = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (Array.from(newPassword).length < 12) {
+      showToast(t("portal.passwordMinLength"), "error")
+      return
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      showToast(t("portal.passwordTooLong"), "error")
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      showToast(t("portal.passwordMismatch"), "error")
+      return
+    }
+    passwordMut.mutate()
   }
 
   return (
@@ -153,6 +190,80 @@ export default function PortalAccountPage() {
               <p className="font-medium mt-0.5 text-muted-foreground text-xs">{user?.email}</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Account security */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <LockKeyhole className="h-4 w-4" />
+              {t("portal.security")}
+            </CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">{t("portal.securityDesc")}</p>
+          </div>
+          <Badge variant={user?.password_set ? "secondary" : "outline"}>
+            {user?.password_set ? t("portal.passwordSet") : t("portal.passwordNotSet")}
+          </Badge>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={submitPassword} className="max-w-lg space-y-4">
+            {user?.password_set && (
+              <div className="space-y-2">
+                <label htmlFor="current-password" className="text-sm font-medium">
+                  {t("portal.currentPassword")}
+                </label>
+                <Input
+                  id="current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <label htmlFor="new-password" className="text-sm font-medium">
+                  {t("portal.newPassword")}
+                </label>
+                <Input
+                  id="new-password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={12}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="confirm-password" className="text-sm font-medium">
+                  {t("portal.confirmPassword")}
+                </label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  minLength={12}
+                  required
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("portal.passwordHint")}</p>
+            <Button type="submit" disabled={passwordMut.isPending}>
+              <LockKeyhole className="mr-2 h-4 w-4" />
+              {passwordMut.isPending
+                ? t("common.loading")
+                : user?.password_set
+                  ? t("portal.changePassword")
+                  : t("portal.setPassword")}
+            </Button>
+          </form>
         </CardContent>
       </Card>
 

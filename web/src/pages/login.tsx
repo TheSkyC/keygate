@@ -1,4 +1,4 @@
-import { Mail, Terminal } from "lucide-react"
+import { LockKeyhole, Mail, Terminal } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Navigate, useSearchParams } from "react-router-dom"
 import { ServiceUnavailableScreen } from "@/components/service-unavailable"
@@ -20,10 +20,18 @@ export default function LoginPage() {
   const justSetUp = params.get("setup") === "done"
   const [needsSetup, setNeedsSetup] = useState(false)
   const [devLogin, setDevLogin] = useState(false)
+  const [passwordEnabled, setPasswordEnabled] = useState(true)
   const [devEmail, setDevEmail] = useState("admin@keygate.dev")
   const [devName, setDevName] = useState("Admin")
   const [devLoading, setDevLoading] = useState(false)
   const [devError, setDevError] = useState("")
+
+  // Password sign-in is the default; OTP remains available for the first
+  // sign-in and for accounts that have not configured a password yet.
+  const [loginMode, setLoginMode] = useState<"password" | "code">("password")
+  const [password, setPassword] = useState("")
+  const [passwordLoading, setPasswordLoading] = useState(false)
+  const [passwordError, setPasswordError] = useState("")
 
   // OTP state
   const [otpStep, setOtpStep] = useState<"email" | "code">("email")
@@ -46,6 +54,8 @@ export default function LoginPage() {
       .providers()
       .then((r) => {
         setDevLogin(r.dev_login)
+        setPasswordEnabled(r.password)
+        if (!r.password) setLoginMode("code")
       })
       .catch(() => {})
   }, [])
@@ -69,6 +79,20 @@ export default function LoginPage() {
       setOtpError(err instanceof Error ? err.message : t("login.failed"))
     } finally {
       setOtpLoading(false)
+    }
+  }
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPasswordLoading(true)
+    setPasswordError("")
+    try {
+      await auth.passwordLogin(otpEmail, password)
+      await refetch()
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : t("login.passwordInvalid"))
+    } finally {
+      setPasswordLoading(false)
     }
   }
 
@@ -132,11 +156,83 @@ export default function LoginPage() {
           <CardDescription>{t("login.subtitle")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {justSetUp && otpStep === "email" && (
+          {justSetUp && (
             <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{t("login.setupDone")}</p>
           )}
+          {passwordEnabled && (
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={loginMode === "password"}
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                  loginMode === "password" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => {
+                  setLoginMode("password")
+                  setPasswordError("")
+                }}
+              >
+                <LockKeyhole className="mr-1.5 inline h-4 w-4" />
+                {t("login.passwordLogin")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={loginMode === "code"}
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                  loginMode === "code" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => {
+                  setLoginMode("code")
+                  setOtpError("")
+                }}
+              >
+                <Mail className="mr-1.5 inline h-4 w-4" />
+                {t("login.codeLogin")}
+              </button>
+            </div>
+          )}
+
+          {/* Password sign-in */}
+          {passwordEnabled && loginMode === "password" && (
+            <form onSubmit={handlePasswordLogin} className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="login-email">{t("common.email")}</Label>
+                <Input
+                  id="login-email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={otpEmail}
+                  onChange={(e) => setOtpEmail(e.target.value)}
+                  autoComplete="username"
+                  required
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="login-password">{t("login.password")}</Label>
+                <Input
+                  id="login-password"
+                  type="password"
+                  placeholder={t("login.passwordPlaceholder")}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+              {passwordError && <p className="text-sm text-destructive">{passwordError}</p>}
+              <Button type="submit" className="w-full" disabled={passwordLoading}>
+                <LockKeyhole className="mr-2 h-4 w-4" />
+                {passwordLoading ? t("login.signingIn") : t("login.signIn")}
+              </Button>
+              <p className="text-xs text-muted-foreground text-center">{t("login.needPassword")}</p>
+            </form>
+          )}
+
           {/* OTP Email Step */}
-          {otpStep === "email" && (
+          {loginMode === "code" && otpStep === "email" && (
             <form onSubmit={handleOtpSend} className="space-y-3">
               <div className="space-y-2">
                 <Label>{t("common.email")}</Label>
@@ -158,7 +254,7 @@ export default function LoginPage() {
           )}
 
           {/* OTP Code Step */}
-          {otpStep === "code" && (
+          {loginMode === "code" && otpStep === "code" && (
             <form onSubmit={handleOtpVerify} className="space-y-3">
               <p className="text-sm text-muted-foreground text-center">{t("login.codeSentTo", { email: otpEmail })}</p>
               <div className="space-y-2">
@@ -204,7 +300,7 @@ export default function LoginPage() {
           )}
 
           {/* Dev Login (development only) */}
-          {devLogin && otpStep === "email" && (
+          {devLogin && loginMode === "code" && otpStep === "email" && (
             <>
               <div className="relative my-4">
                 <Separator />
