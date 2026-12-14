@@ -82,7 +82,7 @@ func TestAddonsReachVerifyTokenAndUsage(t *testing.T) {
 	}
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	ls := &LicenseService{store: s, signingKey: priv}
-	raw, features, err := ls.signToken(ctx, loaded, "device-1")
+	raw, features, err := ls.signToken(ctx, loaded, "device-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestAddonsReachVerifyTokenAndUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, features, err = ls.signToken(ctx, loaded, "device-1")
+	_, features, err = ls.signToken(ctx, loaded, "device-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

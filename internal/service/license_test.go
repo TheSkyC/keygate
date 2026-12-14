@@ -270,7 +270,7 @@ func TestSignTokenClampsToLicenceDeadline(t *testing.T) {
 				ValidUntil: tt.validUntil,
 				Plan:       &model.Plan{GraceDays: tt.graceDays, TokenTTLDays: tt.ttlDays},
 			}
-			raw, _, err := svc.signToken(context.Background(), lic, "device-1")
+			raw, _, err := svc.signToken(context.Background(), lic, "device-1", "")
 			if err != nil {
 				t.Fatalf("signToken: %v", err)
 			}
@@ -303,6 +303,44 @@ func TestSignTokenClampsToLicenceDeadline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSignTokenBindsRequestNonce(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	priv := ed25519.NewKeyFromSeed(seed)
+	svc := &LicenseService{signingKey: priv}
+	lic := &model.License{
+		ID: "lic", ProductID: "prod", PlanID: "plan",
+		Status: model.StatusActive, Plan: &model.Plan{},
+	}
+
+	const nonce = "request_nonce-0123456789abcdef"
+	raw, _, err := svc.signToken(context.Background(), lic, "device-1", nonce)
+	if err != nil {
+		t.Fatalf("signToken with nonce: %v", err)
+	}
+	tok, err := license.Verify(raw, license.PublicKey(priv))
+	if err != nil {
+		t.Fatalf("verify token with nonce: %v", err)
+	}
+	if tok.Nonce != nonce {
+		t.Fatalf("nce = %q, want request nonce %q", tok.Nonce, nonce)
+	}
+
+	raw, _, err = svc.signToken(context.Background(), lic, "device-1", "")
+	if err != nil {
+		t.Fatalf("signToken without nonce: %v", err)
+	}
+	tok, err = license.Verify(raw, license.PublicKey(priv))
+	if err != nil {
+		t.Fatalf("verify token without request nonce: %v", err)
+	}
+	if tok.Nonce == "" {
+		t.Fatal("omitted request nonce should still mint a server nonce")
 	}
 }
 

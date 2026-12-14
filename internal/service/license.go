@@ -58,6 +58,7 @@ type ActivateInput struct {
 	Identifier     string
 	IdentifierType string // "device" | "user"
 	Label          string
+	Nonce          string
 	IPAddress      string
 	// ProductID: optional tenant scope. When non-empty the lookup
 	// rejects licenses that don't belong to it. Public SDK endpoints
@@ -129,7 +130,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	if existing, err := s.store.FindActivation(ctx, lic.ID, in.Identifier); err == nil && (seatID == "" || existing.SeatID == seatID) {
 		_ = s.store.TouchActivation(ctx, existing.ID)
 		middleware.LicenseActivations.WithLabelValues(lic.ProductID, "already_activated").Inc()
-		token, _, err := s.signToken(ctx, lic, in.Identifier)
+		token, _, err := s.signToken(ctx, lic, in.Identifier, in.Nonce)
 		if err != nil {
 			return nil, apperr.Internal(err)
 		}
@@ -171,7 +172,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 				})
 			}
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "already_activated").Inc()
-			token, _, terr := s.signToken(ctx, lic, in.Identifier)
+			token, _, terr := s.signToken(ctx, lic, in.Identifier, in.Nonce)
 			if terr != nil {
 				return nil, apperr.Internal(terr)
 			}
@@ -209,7 +210,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		})
 	}
 
-	token, _, err := s.signToken(ctx, lic, in.Identifier)
+	token, _, err := s.signToken(ctx, lic, in.Identifier, in.Nonce)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -259,6 +260,7 @@ func lockedOut(retryAfter time.Duration) *apperr.AppError {
 type VerifyInput struct {
 	LicenseKey string
 	Identifier string
+	Nonce      string
 	ProductID  string
 	IPAddress  string
 }
@@ -357,7 +359,7 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 
 	middleware.LicenseVerifications.WithLabelValues(lic.ProductID, "valid").Inc()
 
-	token, features, err := s.signToken(ctx, lic, in.Identifier)
+	token, features, err := s.signToken(ctx, lic, in.Identifier, in.Nonce)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -660,7 +662,7 @@ func (s *LicenseService) tokenTTLFor(lic *model.License) time.Duration {
 
 // signToken also returns the feature map it signed, so a verify answer
 // reports exactly the features its token carries.
-func (s *LicenseService) signToken(ctx context.Context, lic *model.License, identifier string) (string, map[string]any, error) {
+func (s *LicenseService) signToken(ctx context.Context, lic *model.License, identifier, nonce string) (string, map[string]any, error) {
 	now := time.Now()
 
 	ents, err := LicenseFeatures(ctx, s.store, lic)
@@ -708,6 +710,7 @@ func (s *LicenseService) signToken(ctx context.Context, lic *model.License, iden
 		UpdatesUntil: updatesUntil,
 		GraceDays:    grace,
 		Fingerprint:  license.Fingerprint(identifier, lic.ProductID),
+		Nonce:        nonce,
 	}
 	token, err := license.Sign(t, s.signingKey)
 	return token, features, err

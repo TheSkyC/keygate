@@ -16,6 +16,8 @@ import (
 const (
 	maxIdentifierLen = 256
 	maxLabelLen      = 256 // characters
+	minNonceLen      = 8
+	maxNonceLen      = 128
 )
 
 // cleanIdentifier trims the identifier and checks it, writing a 400 and
@@ -34,6 +36,31 @@ func cleanIdentifier(c *gin.Context, raw string) (string, bool) {
 	return id, true
 }
 
+// cleanNonce validates the optional request nonce the signed token must
+// echo. An omitted nonce keeps the server-generated nonce behaviour for
+// clients that do not participate in request binding.
+func cleanNonce(c *gin.Context, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if len(raw) < minNonceLen || len(raw) > maxNonceLen {
+		response.BadRequest(c, "nonce must be 8-128 base64url characters")
+		return "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch >= 'a' && ch <= 'z' ||
+			ch >= 'A' && ch <= 'Z' ||
+			ch >= '0' && ch <= '9' ||
+			ch == '-' || ch == '_' {
+			continue
+		}
+		response.BadRequest(c, "nonce must be base64url encoded")
+		return "", false
+	}
+	return raw, true
+}
+
 type LicenseHandler struct {
 	svc *service.LicenseService
 }
@@ -48,6 +75,7 @@ func (h *LicenseHandler) Activate(c *gin.Context) {
 		Identifier     string `json:"identifier" binding:"required"`
 		IdentifierType string `json:"identifier_type"`
 		Label          string `json:"label"`
+		Nonce          string `json:"nonce"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "license_key and identifier are required")
@@ -55,6 +83,9 @@ func (h *LicenseHandler) Activate(c *gin.Context) {
 	}
 	var ok bool
 	if req.Identifier, ok = cleanIdentifier(c, req.Identifier); !ok {
+		return
+	}
+	if req.Nonce, ok = cleanNonce(c, req.Nonce); !ok {
 		return
 	}
 	// The column takes only these two; anything else used to reach the
@@ -77,6 +108,7 @@ func (h *LicenseHandler) Activate(c *gin.Context) {
 		Identifier:     req.Identifier,
 		IdentifierType: req.IdentifierType,
 		Label:          req.Label,
+		Nonce:          req.Nonce,
 		IPAddress:      c.ClientIP(),
 		ProductID:      str(productID),
 	})
@@ -91,6 +123,7 @@ func (h *LicenseHandler) Verify(c *gin.Context) {
 	var req struct {
 		LicenseKey string `json:"license_key" binding:"required"`
 		Identifier string `json:"identifier" binding:"required"`
+		Nonce      string `json:"nonce"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "license_key and identifier are required")
@@ -100,11 +133,15 @@ func (h *LicenseHandler) Verify(c *gin.Context) {
 	if req.Identifier, ok = cleanIdentifier(c, req.Identifier); !ok {
 		return
 	}
+	if req.Nonce, ok = cleanNonce(c, req.Nonce); !ok {
+		return
+	}
 
 	productID, _ := c.Get("product_id")
 	result, err := h.svc.Verify(c.Request.Context(), service.VerifyInput{
 		LicenseKey: req.LicenseKey,
 		Identifier: req.Identifier,
+		Nonce:      req.Nonce,
 		ProductID:  str(productID),
 		IPAddress:  c.ClientIP(),
 	})
