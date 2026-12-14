@@ -219,10 +219,13 @@ const pl = {
     "Nie ma jeszcze planu tego produktu do wyboru. Zapisz ten plan, utwórz bezpłatny plan (bez ceny, nie próbny, niesprzedawany za miejsce), a potem edytuj ten plan, aby go wybrać.",
   "plans.graceDays": "Dni karencji",
   "plans.graceIgnoredForActivationTerm":
-    "Licencje z dodatnim terminem liczonym od pierwszego aktywowania wygasają dokładnie w terminie i nie korzystają z tego okresu karencji.",
-  "plans.activationTermDays": "Dni od pierwszego aktywowania",
+    "Licencje z dodatnim terminem aktywacji wygasają dokładnie w terminie i nie korzystają z tego okresu karencji.",
+  "plans.activationTermDays": "Termin od pierwszego aktywowania",
   "plans.activationTermDaysHint":
-    "Tylko plany wieczyste. Wartość dodatnia ustawia wygaśnięcie na N × 24 godziny od pierwszego udanego aktywowania; późniejsze aktywacje nie resetują terminu. 0 wyłącza wygaśnięcie oparte na aktywacji. Istniejące licencje zachowują termin zamrożony w chwili wydania.",
+    "Tylko plany wieczyste. Termin można ustawić w minutach, godzinach lub dniach; rozpoczyna się przy pierwszym udanym aktywowaniu, a późniejsze aktywacje go nie resetują. 0 wyłącza wygaśnięcie oparte na aktywacji. Istniejące licencje zachowują termin zamrożony w chwili wydania.",
+  "plans.activationTermMinutes": "Minuty",
+  "plans.activationTermHours": "Godziny",
+  "plans.activationTermDaysUnit": "Dni",
   "plans.trialFallbackTargetInUse":
     "Ten plan jest planem zapasowym dla: {plans}. W tym czasie musi pozostać bezpłatny i nie może stać się próbny ani zostać usunięty; najpierw wybierz tam inny plan zapasowy.",
   "plans.trialFallbackLoadFailed":

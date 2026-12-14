@@ -46,6 +46,23 @@ import { admin, type Entitlement, errorCode, errorDetails, type Plan } from "@/l
 
 // model.MaxPlanQuantity: the most seats a plan sold per seat can sell.
 const MAX_PLAN_QUANTITY = 10000
+const ACTIVATION_TERM_MAX_MINUTES = 3650 * 24 * 60
+const ACTIVATION_TERM_UNIT_MINUTES = {
+  minutes: 1,
+  hours: 60,
+  days: 24 * 60,
+} as const
+type ActivationTermUnit = keyof typeof ACTIVATION_TERM_UNIT_MINUTES
+
+function splitActivationTerm(minutes: number): { value: number; unit: ActivationTermUnit } {
+  if (minutes > 0 && minutes % ACTIVATION_TERM_UNIT_MINUTES.days === 0) {
+    return { value: minutes / ACTIVATION_TERM_UNIT_MINUTES.days, unit: "days" }
+  }
+  if (minutes > 0 && minutes % ACTIVATION_TERM_UNIT_MINUTES.hours === 0) {
+    return { value: minutes / ACTIVATION_TERM_UNIT_MINUTES.hours, unit: "hours" }
+  }
+  return { value: minutes, unit: minutes > 0 ? "minutes" : "days" }
+}
 
 import { boolColor, formatDate } from "@/lib/utils"
 
@@ -419,6 +436,9 @@ function PlanDialog({
   title: string
 }) {
   const { t } = useI18n()
+  const initialActivationTerm = splitActivationTerm(
+    plan?.activation_term_minutes ?? (plan?.activation_term_days ?? 0) * ACTIVATION_TERM_UNIT_MINUTES.days,
+  )
   const [form, setForm] = useState({
     product_id: plan?.product_id || products[0]?.id || "",
     name: plan?.name || "",
@@ -432,7 +452,10 @@ function PlanDialog({
     max_seats: plan?.max_seats ?? 1,
     trial_days: plan?.trial_days ?? 0,
     grace_days: plan?.grace_days ?? 7,
-    activation_term_days: plan?.activation_term_days ?? 0,
+    activation_term_minutes:
+      plan?.activation_term_minutes ?? (plan?.activation_term_days ?? 0) * ACTIVATION_TERM_UNIT_MINUTES.days,
+    activation_term_value: initialActivationTerm.value,
+    activation_term_unit: initialActivationTerm.unit,
     license_model: plan?.license_model || "standard",
     floating_timeout: plan?.floating_timeout ?? 30,
     token_ttl_days: plan?.token_ttl_days ?? 0,
@@ -451,6 +474,14 @@ function PlanDialog({
   })
 
   const set = (key: string, val: string | number | boolean) => setForm((f) => ({ ...f, [key]: val }))
+  const setActivationTerm = (value: number, unit: ActivationTermUnit) => {
+    setForm((f) => ({
+      ...f,
+      activation_term_value: value,
+      activation_term_unit: unit,
+      activation_term_minutes: value * ACTIVATION_TERM_UNIT_MINUTES[unit],
+    }))
+  }
 
   // A perpetual plan is paid once and never renews, so it has no
   // billing interval. The server clears it too; mirror that here so
@@ -467,7 +498,8 @@ function PlanDialog({
       ...f,
       license_type: v,
       billing_interval: v === "perpetual" ? "" : f.billing_interval,
-      activation_term_days: v === "perpetual" ? f.activation_term_days : 0,
+      activation_term_minutes: v === "perpetual" ? f.activation_term_minutes : 0,
+      activation_term_value: v === "perpetual" ? f.activation_term_value : 0,
     }))
   }
   // Only subscriptions are sold per seat; the option goes away, and off,
@@ -539,6 +571,8 @@ function PlanDialog({
       return
     }
     const payload: Partial<Plan> & Record<string, unknown> = { ...form }
+    delete payload.activation_term_value
+    delete payload.activation_term_unit
     if (!supports.activations) {
       payload.max_activations = 0
       payload.license_model = "standard"
@@ -572,6 +606,9 @@ function PlanDialog({
     // Only a trial plan has trials to end; the server clears it too.
     if (!isTrial) {
       payload.trial_fallback_plan_id = ""
+    }
+    if (!isPerpetual) {
+      payload.activation_term_minutes = 0
     }
     onSubmit(payload)
   }
@@ -798,7 +835,7 @@ function PlanDialog({
                   value={form.grace_days}
                   onChange={(e) => set("grace_days", Number(e.target.value))}
                 />
-                {isPerpetual && form.activation_term_days > 0 && (
+                {isPerpetual && form.activation_term_minutes > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-400">
                     {t("plans.graceIgnoredForActivationTerm")}
                   </p>
@@ -807,13 +844,28 @@ function PlanDialog({
               {isPerpetual && (
                 <div className="space-y-2">
                   <Label>{t("plans.activationTermDays")}</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={3650}
-                    value={form.activation_term_days}
-                    onChange={(e) => set("activation_term_days", Number(e.target.value))}
-                  />
+                  <div className="flex gap-2">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={ACTIVATION_TERM_MAX_MINUTES / ACTIVATION_TERM_UNIT_MINUTES[form.activation_term_unit]}
+                      value={form.activation_term_value}
+                      onChange={(e) => setActivationTerm(Number(e.target.value), form.activation_term_unit)}
+                    />
+                    <Select
+                      value={form.activation_term_unit}
+                      onValueChange={(unit: ActivationTermUnit) => setActivationTerm(form.activation_term_value, unit)}
+                    >
+                      <SelectTrigger className="w-28 shrink-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="minutes">{t("plans.activationTermMinutes")}</SelectItem>
+                        <SelectItem value="hours">{t("plans.activationTermHours")}</SelectItem>
+                        <SelectItem value="days">{t("plans.activationTermDaysUnit")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <p className="text-xs text-muted-foreground">{t("plans.activationTermDaysHint")}</p>
                 </div>
               )}

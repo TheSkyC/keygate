@@ -3347,10 +3347,11 @@ paths:
         The license gets a new key, status `trialing` on a trial plan and
         `active` otherwise. Without `valid_until`, a trial plan sets now
         plus `trial_days`. A perpetual plan with a positive
-        `activation_term_days` issues an unexpired license whose deadline
+        `activation_term_minutes` issues an unexpired license whose deadline
         starts on its first successful activation; other plans issue a
-        license with no expiry. A fixed `valid_until` cannot be combined
-        with an activation-started term.
+        license with no expiry. The legacy `activation_term_days` request
+        field is still accepted and converted to minutes. A fixed
+        `valid_until` cannot be combined with an activation-started term.
         A plan that sells an update period sets `updates_until` from it,
         which needs maintenance features switched on and the product's
         feeds gated (409 otherwise).
@@ -7099,9 +7100,12 @@ components:
         user_id: { type: string, format: uuid }
         email: { type: string }
         status: { $ref: "#/components/schemas/LicenseStatus" }
+        activation_term_minutes:
+          type: integer
+          description: The exact plan term in minutes, frozen when this license was issued; 0 means no term starts on activation.
         activation_term_days:
           type: integer
-          description: The plan term frozen when this license was issued; 0 means no term starts on activation.
+          description: Whole-day compatibility representation of activation_term_minutes.
         activated_at:
           type: string
           format: date-time
