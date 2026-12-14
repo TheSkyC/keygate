@@ -53,6 +53,9 @@ type Config struct {
 	RateLimitAPI   int
 	RateLimitAdmin int
 	RateLimitAuth  int
+	// Password login is a credential endpoint, so it has a tighter bucket than
+	// the shared auth group. See PasswordLogin.
+	RateLimitPasswordLogin int
 	// RateLimitOTPSend caps /auth/otp/send per IP per hour. It is far
 	// tighter than RateLimitAuth because this endpoint sends mail to an
 	// address the caller supplies: a loose budget turns the install
@@ -148,6 +151,7 @@ func Load() (*Config, error) {
 	cfg.RateLimitAPI = envIntOr("RATE_LIMIT_API", 60)
 	cfg.RateLimitAdmin = envIntOr("RATE_LIMIT_ADMIN", 120)
 	cfg.RateLimitAuth = envIntOr("RATE_LIMIT_AUTH", 60)
+	cfg.RateLimitPasswordLogin = envIntOr("RATE_LIMIT_PASSWORD_LOGIN", 10)
 	cfg.RateLimitOTPSend = envIntOr("RATE_LIMIT_OTP_SEND", 30)
 	cfg.BFMaxFails = envIntOr("BF_MAX_FAILS", 5)
 	cfg.BFLockoutSeconds = envIntOr("BF_LOCKOUT_SECONDS", 30)

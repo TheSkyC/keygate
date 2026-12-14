@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/tabloy/keygate/internal/service"
 	"github.com/tabloy/keygate/internal/store"
 	"github.com/tabloy/keygate/pkg/apperr"
 	"github.com/tabloy/keygate/pkg/response"
@@ -59,12 +60,13 @@ func (h *SetupHandler) Initialize(c *gin.Context) {
 	}
 
 	var req struct {
-		AdminEmail  string `json:"admin_email" binding:"required,email"`
-		AdminName   string `json:"admin_name" binding:"required"`
-		SiteName    string `json:"site_name" binding:"required"`
-		ProductName string `json:"product_name" binding:"required"`
-		ProductSlug string `json:"product_slug" binding:"required"`
-		ProductType string `json:"product_type" binding:"required"`
+		AdminEmail    string `json:"admin_email" binding:"required,email"`
+		AdminName     string `json:"admin_name" binding:"required"`
+		AdminPassword string `json:"admin_password"`
+		SiteName      string `json:"site_name" binding:"required"`
+		ProductName   string `json:"product_name" binding:"required"`
+		ProductSlug   string `json:"product_slug" binding:"required"`
+		ProductType   string `json:"product_type" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request: "+err.Error())
@@ -94,6 +96,14 @@ func (h *SetupHandler) Initialize(c *gin.Context) {
 	if err := apperr.ValidateSlug(req.ProductSlug); err != nil {
 		response.BadRequest(c, err.Message)
 		return
+	}
+	var passwordHash string
+	if req.AdminPassword != "" {
+		passwordHash, err = service.HashPassword(req.AdminPassword)
+		if err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
 	}
 	// After every field check, so sending an invalid field cannot tell a
 	// listed address from an unlisted one. Both sides are lower-cased, so
@@ -137,8 +147,8 @@ func (h *SetupHandler) Initialize(c *gin.Context) {
 	// Create owner user
 	userID := store.NewID()
 	if _, err := tx.NewRaw(
-		"INSERT INTO users (id, email, name, role, created_at, updated_at) VALUES (?, ?, ?, 'owner', now(), now()) ON CONFLICT (email) DO UPDATE SET role = 'owner', name = EXCLUDED.name, updated_at = now()",
-		userID, req.AdminEmail, req.AdminName,
+		"INSERT INTO users (id, email, name, role, password_hash, password_updated_at, created_at, updated_at) VALUES (?, ?, ?, 'owner', ?, CASE WHEN ? = '' THEN NULL ELSE now() END, now(), now()) ON CONFLICT (email) DO UPDATE SET role = 'owner', name = EXCLUDED.name, password_hash = CASE WHEN EXCLUDED.password_hash <> '' THEN EXCLUDED.password_hash ELSE users.password_hash END, password_updated_at = CASE WHEN EXCLUDED.password_hash <> '' THEN now() ELSE users.password_updated_at END, updated_at = now()",
+		userID, req.AdminEmail, req.AdminName, passwordHash, passwordHash,
 	).Exec(ctx); err != nil {
 		response.Internal(c, err)
 		return

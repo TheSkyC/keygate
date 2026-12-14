@@ -1620,9 +1620,60 @@ paths:
                       otp:
                         type: boolean
                         description: Always true; sign-in with an emailed code
+                      password:
+                        type: boolean
+                        description: Always true; password sign-in for accounts that set a password
                       dev_login:
                         type: boolean
                         description: True only on a development install, where `POST /auth/dev-login` signs in without a code
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/password/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with a password
+      description: |
+        Signs in an existing account whose owner has set a password. This
+        endpoint never creates an account. Unknown emails and wrong passwords
+        return the same `401` response, and password comparisons use the same
+        hashing cost even when the account has no password.
+
+        Rate limited to `RATE_LIMIT_PASSWORD_LOGIN` requests per minute per IP
+        (default 10), in addition to the shared auth bucket.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in; `Set-Cookie` for `session` and `refresh_token`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, enum: [ok] }
+                      email: { type: string }
+                      name: { type: string }
+                      is_admin: { type: boolean }
+                      role: { type: string, enum: [owner, admin, user] }
+        "400":
+          description: "`BAD_REQUEST`: email or password missing, or email invalid"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          description: "`UNAUTHORIZED`: invalid email or password"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -2003,6 +2054,9 @@ paths:
                       name: { type: string }
                       avatar_url: { type: string }
                       is_admin: { type: boolean }
+                      password_set:
+                        type: boolean
+                        description: Whether password sign-in has been configured for this account
                       role: { type: string, enum: [owner, admin, user] }
         "401":
           $ref: "#/components/responses/SessionRequired"
@@ -2124,6 +2178,53 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401":
           $ref: "#/components/responses/SessionRequired"
+
+  /portal/password:
+    put:
+      tags: [Portal]
+      summary: Set or change the signed-in user's password
+      description: |
+        An account with no password can set one while signed in, including
+        after OTP sign-in. Once a password exists, `current_password` is
+        required. Passwords are 12 to 72 bytes; the response rotates the
+        current browser's session and revokes every earlier refresh token.
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 72 }
+      responses:
+        "200":
+          description: Password stored; replacement session cookies are set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, enum: [ok] }
+                      password_set: { type: boolean, example: true }
+        "400":
+          description: "`BAD_REQUEST`: invalid new password or the new password matches the current one"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          description: "`UNAUTHORIZED`: no session, or the current password is incorrect"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`NOT_FOUND`: the session's user no longer exists"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /portal/plans:
     get:

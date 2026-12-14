@@ -12,13 +12,17 @@ import (
 type User struct {
 	bun.BaseModel `bun:"table:users"`
 
-	ID        string    `bun:",pk" json:"id"`
-	Email     string    `bun:",notnull,unique" json:"email"`
-	Name      string    `json:"name"`
-	AvatarURL string    `json:"avatar_url,omitempty"`
-	Role      string    `bun:",notnull,default:'user'" json:"role"` // owner | admin | user
-	CreatedAt time.Time `bun:",nullzero,default:now()" json:"created_at"`
-	UpdatedAt time.Time `bun:",nullzero,default:now()" json:"updated_at"`
+	ID        string `bun:",pk" json:"id"`
+	Email     string `bun:",notnull,unique" json:"email"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	// PasswordHash is empty until the account opts into password sign-in.
+	// It is never serialized; responses expose PasswordSet instead.
+	PasswordHash      string    `bun:",notnull,default:''" json:"-"`
+	PasswordUpdatedAt time.Time `bun:",nullzero" json:"-"`
+	Role              string    `bun:",notnull,default:'user'" json:"role"` // owner | admin | user
+	CreatedAt         time.Time `bun:",nullzero,default:now()" json:"created_at"`
+	UpdatedAt         time.Time `bun:",nullzero,default:now()" json:"updated_at"`
 }
 
 // IsAdmin returns true if the user has admin or owner role.

@@ -849,6 +849,9 @@ func main() {
 	auth := v1.Group("/auth", middleware.RateLimitByIPScoped("auth", cfg.RateLimitAuth, time.Minute))
 	{
 		auth.GET("/providers", authH.Providers)
+		auth.POST("/password/login",
+			middleware.RateLimitByIPScoped("password_login", cfg.RateLimitPasswordLogin, time.Minute),
+			authH.PasswordLogin)
 		// Its own bucket, an order of magnitude tighter than the group:
 		// this is the one endpoint that mails a caller-chosen address.
 		auth.POST("/otp/send",
@@ -1023,6 +1026,7 @@ func main() {
 				"avatar_url": user.AvatarURL, "role": user.Role,
 			})
 		})
+		portal.PUT("/password", authH.SetPassword)
 		portal.GET("/plans", func(c *gin.Context) {
 			productID := c.Query("product_id")
 			if productID == "" {

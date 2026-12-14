@@ -88,6 +88,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	response.OK(c, gin.H{
 		"id": user.ID, "email": user.Email, "name": user.Name,
 		"avatar_url": user.AvatarURL, "is_admin": user.IsAdmin(), "role": user.Role,
+		"password_set": user.PasswordHash != "",
 	})
 }
 
@@ -218,7 +219,7 @@ func hashToken(raw string) string {
 }
 
 func (h *AuthHandler) Providers(c *gin.Context) {
-	response.OK(c, gin.H{"dev_login": h.devLoginOpen(c), "otp": true})
+	response.OK(c, gin.H{"dev_login": h.devLoginOpen(c), "otp": true, "password": true})
 }
 
 // devLoginOpen reports whether this request may use dev-login: the

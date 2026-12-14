@@ -401,6 +401,36 @@ func (s *Store) UpdateUserProfile(ctx context.Context, userID, name string) erro
 	return err
 }
 
+// UpdateUserPasswordAndRevokeSessions changes the credential and invalidates
+// every existing refresh token in one transaction. The caller can then issue a
+// fresh session for the device that made the change.
+func (s *Store) UpdateUserPasswordAndRevokeSessions(ctx context.Context, userID, passwordHash string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.NewUpdate().Model((*model.User)(nil)).
+		Set("password_hash = ?, password_updated_at = now(), updated_at = now()", passwordHash).
+		Where("id = ?", userID).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return sql.ErrNoRows
+	}
+	if _, err := tx.NewRaw("DELETE FROM refresh_tokens WHERE user_id = ?", userID).Exec(ctx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) UpsertOAuth(ctx context.Context, a *model.OAuthAccount) error {
 	if a.ID == "" {
 		a.ID = newID()
