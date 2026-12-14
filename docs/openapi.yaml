@@ -3646,7 +3646,7 @@ paths:
               plan_id: 0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
               count: 100
               key_mode: template
-              key_template: FREE-{batch}-{seq}
+              key_template: ABCD-{batch}-{seq}
               email_mode: random
               email_domain: hyw2.com
               notes: "渠道：淘宝"

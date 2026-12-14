@@ -346,9 +346,9 @@ const pl = {
   "licenses.fixedKeyHint":
     "Dozwolone są litery, cyfry, myślniki i podkreślenia. Klucz jest zapisywany wielkimi literami.",
   "licenses.fixedKeyRisk":
-    "Klucze o niskiej entropii, takie jak FREE, można odgadnąć. Używaj ich tylko w testach, wewnętrznie lub do ręcznie wydawanych kart.",
+    "Krótkie klucze lub klucze o niskiej entropii można odgadnąć. Używaj ich tylko w testach, wewnętrznie lub do ręcznie wydawanych kart.",
   "licenses.fixedKeyBatch": "Stały klucz może utworzyć tylko jedną licencję. Do partii użyj szablonu.",
-  "licenses.convertToTemplate": "Użyj FREE-{batch}-{seq}",
+  "licenses.convertToTemplate": "Użyj szablonu",
   "licenses.keyTemplate": "Szablon klucza licencyjnego",
   "licenses.keyTemplateHint":
     "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",

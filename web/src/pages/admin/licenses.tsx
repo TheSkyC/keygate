@@ -671,7 +671,7 @@ function CreateLicenseDialog({
                 <Input
                   value={fixedKey}
                   onChange={(e) => setFixedKey(e.target.value.toUpperCase())}
-                  placeholder="FREE"
+                  placeholder="ABCD"
                   maxLength={128}
                   required
                 />
@@ -685,7 +685,7 @@ function CreateLicenseDialog({
                     size="sm"
                     onClick={() => {
                       setKeyMode("template")
-                      setKeyTemplate(`${normalizeLicenseKey(fixedKey) || "FREE"}-{batch}-{seq}`)
+                      setKeyTemplate(`${normalizeLicenseKey(fixedKey) || "ABCD"}-{batch}-{seq}`)
                     }}
                   >
                     <RefreshCw className="mr-2 h-3.5 w-3.5" />
@@ -706,7 +706,7 @@ function CreateLicenseDialog({
                 <Input
                   value={keyTemplate}
                   onChange={(e) => setKeyTemplate(e.target.value.toUpperCase())}
-                  placeholder="FREE-{batch}-{seq}"
+                  placeholder="ABCD-{batch}-{seq}"
                   maxLength={128}
                   required
                 />
@@ -1758,7 +1758,7 @@ function CustomKeyDialog({
               autoFocus
               value={value}
               onChange={(e) => setValue(e.target.value.toUpperCase())}
-              placeholder="FREE"
+              placeholder="ABCD"
               maxLength={128}
               required
             />

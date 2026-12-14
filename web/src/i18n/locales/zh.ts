@@ -313,9 +313,9 @@ const zh = {
   "licenses.keyModeTemplate": "模板生成",
   "licenses.fixedKey": "固定卡密",
   "licenses.fixedKeyHint": "仅允许字母、数字、连字符和下划线，保存时会转换为大写。",
-  "licenses.fixedKeyRisk": "FREE 等低熵卡密容易被猜中，只建议用于测试、内部使用或人工发放的卡密。",
+  "licenses.fixedKeyRisk": "短卡密或低熵卡密容易被猜中，只建议用于测试、内部使用或人工发放的卡密。",
   "licenses.fixedKeyBatch": "固定卡密只能创建 1 张；批量创建请使用模板。",
-  "licenses.convertToTemplate": "改用 FREE-{batch}-{seq}",
+  "licenses.convertToTemplate": "转换为模板",
   "licenses.keyTemplate": "卡密模板",
   "licenses.keyTemplateHint":
     "可用变量：{random}、{seq}、{batch}、{date}。批量模板必须包含 {random}、{seq} 或 {batch}，确保每张卡密唯一。",

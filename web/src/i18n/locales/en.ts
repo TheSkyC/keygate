@@ -331,9 +331,9 @@ const en = {
   "licenses.fixedKey": "Fixed license key",
   "licenses.fixedKeyHint": "Letters, numbers, hyphens, and underscores only. Stored in uppercase.",
   "licenses.fixedKeyRisk":
-    "Low-entropy keys such as FREE can be guessed. Use this only for tests, internal use, or manually distributed cards.",
+    "Short or low-entropy keys can be guessed. Use them only for tests, internal use, or manually distributed cards.",
   "licenses.fixedKeyBatch": "A fixed key can only create one license. Use a template for a batch.",
-  "licenses.convertToTemplate": "Use FREE-{batch}-{seq}",
+  "licenses.convertToTemplate": "Convert to template",
   "licenses.keyTemplate": "License key template",
   "licenses.keyTemplateHint":
     "Available variables: {random}, {seq}, {batch}, {date}. Batch templates need {random}, {seq}, or {batch} so every key is unique.",
