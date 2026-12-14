@@ -776,10 +776,12 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 	// license built from a plan that has since changed type is not
 	// written at all; the caller reads the plan again and rebuilds.
 	var planType string
-	var planTrialDays, planUpdatesDays int
+	var planTrialDays, planUpdatesDays, planActivationTermDays int
 	if plan != nil {
-		if err := tx.NewRaw("SELECT license_type, trial_days, updates_days FROM plans WHERE id = ?", plan.ID).
-			Scan(ctx, &planType, &planTrialDays, &planUpdatesDays); err != nil {
+		if err := tx.NewRaw(
+			"SELECT license_type, trial_days, updates_days, activation_term_days FROM plans WHERE id = ?",
+			plan.ID,
+		).Scan(ctx, &planType, &planTrialDays, &planUpdatesDays, &planActivationTermDays); err != nil {
 			return err
 		}
 		if planType != plan.LicenseType {
@@ -806,6 +808,15 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			return fmt.Errorf("%w: %s now grants %d trial days, not %d",
 				ErrPlanChanged, plan.ID, planTrialDays, plan.TrialDays)
 		}
+		if planActivationTermDays != plan.ActivationTermDays {
+			return fmt.Errorf("%w: %s now starts a %d-day activation term, not %d",
+				ErrPlanChanged, plan.ID, planActivationTermDays, plan.ActivationTermDays)
+		}
+		if planActivationTermDays > 0 && l.ValidUntil != nil {
+			return fmt.Errorf("%w: a licence with a fixed valid_until cannot also start its term on activation",
+				ErrActivationTermConflict)
+		}
+		l.ActivationTermDays = planActivationTermDays
 	}
 
 	// A finite period is only worth writing while the product's feeds
@@ -3460,6 +3471,11 @@ const defaultFeedURLTTL = 24 * time.Hour
 // refused rather than written. Reading the plan again and rebuilding
 // is the fix, which is what a webhook retry does.
 var ErrPlanChanged = errors.New("the plan changed type while this license was being created")
+
+// ErrActivationTermConflict: the caller supplied a fixed valid_until for
+// a plan whose finite term is meant to start on first activation. One
+// of the two deadlines would silently win, so neither is written.
+var ErrActivationTermConflict = errors.New("a fixed valid_until conflicts with an activation-started term")
 
 // ErrUpdatePeriodNotEnforceable: the license was to be written with a
 // finite update period the product cannot enforce yet — its update

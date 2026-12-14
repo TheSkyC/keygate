@@ -261,10 +261,14 @@ type Plan struct {
 	// stored as the column default (e.g. 3). The DB column keeps its
 	// CREATE-TABLE default for legacy data, but the handler is now the
 	// sole source of truth for these values.
-	MaxActivations int    `bun:",notnull" json:"max_activations"`
-	TrialDays      int    `bun:",notnull" json:"trial_days"`
-	GraceDays      int    `bun:",notnull" json:"grace_days"`
-	StripePriceID  string `json:"stripe_price_id,omitempty"`
+	MaxActivations int `bun:",notnull" json:"max_activations"`
+	TrialDays      int `bun:",notnull" json:"trial_days"`
+	GraceDays      int `bun:",notnull" json:"grace_days"`
+	// ActivationTermDays starts a finite licence term when the first
+	// device activates. 0 disables this and keeps the plan's ordinary
+	// valid_until behaviour. Only perpetual plans may set it.
+	ActivationTermDays int    `bun:",notnull" json:"activation_term_days"`
+	StripePriceID      string `json:"stripe_price_id,omitempty"`
 	// Maintenance period, perpetual plans only. UpdatesDays is how
 	// long a purchase includes updates for (0 = for life). A renewal
 	// is a one-time purchase of RenewalDays more, sold at
@@ -411,9 +415,14 @@ type License struct {
 	// and drops at this moment otherwise. Nil when nothing waits.
 	StripePendingUpdateExpiresAt *time.Time `bun:"stripe_pending_update_expires_at" json:"stripe_pending_update_expires_at,omitempty"`
 
-	Status     string     `bun:",notnull,default:'active'" json:"status"`
-	ValidFrom  time.Time  `bun:",notnull,default:now()" json:"valid_from"`
-	ValidUntil *time.Time `json:"valid_until,omitempty"`
+	Status string `bun:",notnull,default:'active'" json:"status"`
+	// ActivationTermDays is the plan's term frozen when this licence was
+	// issued. The first successful activation writes ValidUntil from the
+	// database clock; later activations never reset it.
+	ActivationTermDays int        `bun:",notnull" json:"activation_term_days"`
+	ActivatedAt        *time.Time `json:"activated_at,omitempty"`
+	ValidFrom          time.Time  `bun:",notnull,default:now()" json:"valid_from"`
+	ValidUntil         *time.Time `json:"valid_until,omitempty"`
 	// UpdatesUntil ends the maintenance period of a perpetual license:
 	// the license stays valid, but releases published after this date
 	// cannot be installed. Nil means no separate limit — the license
