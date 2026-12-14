@@ -172,6 +172,7 @@ const zh = {
   "plans.trialFallbackLoadFailed": "无法加载这个产品的方案。已保存的选择会保留；重新打开对话框即可修改。",
   "plans.trialFallbackLoadFailedNew": "无法加载这个产品的方案，请稍后再试。",
   "plans.graceDays": "宽限天数",
+  "plans.graceIgnoredForActivationTerm": "设置了首次激活起算天数的许可证会在精确截止时间失效，不使用这里的宽限天数。",
   "plans.activationTermDays": "首次激活起算天数",
   "plans.activationTermDaysHint":
     "仅永久套餐可设置。正数表示首次成功激活后 N × 24 小时到期，之后重复激活不会重置。0 表示不按激活时间计算到期。已生成的卡保留发卡时冻结的期限。",

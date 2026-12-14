@@ -798,6 +798,11 @@ function PlanDialog({
                   value={form.grace_days}
                   onChange={(e) => set("grace_days", Number(e.target.value))}
                 />
+                {isPerpetual && form.activation_term_days > 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    {t("plans.graceIgnoredForActivationTerm")}
+                  </p>
+                )}
               </div>
               {isPerpetual && (
                 <div className="space-y-2">
