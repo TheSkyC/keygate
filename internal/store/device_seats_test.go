@@ -308,6 +308,54 @@ func TestDeviceSeatConcurrentDevicesRespectCapacity(t *testing.T) {
 	}
 }
 
+func TestDeviceSeatConcurrentFinalSlotDoesNotOversubscribe(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	const max = 100
+	_, lic := deviceSeatFixture(t, s, ctx, max)
+
+	for i := range max - 1 {
+		if _, err := takeDeviceSeat(s, ctx, lic, fmt.Sprintf("machine-%03d", i), max); err != nil {
+			t.Fatalf("activate device %d: %v", i+1, err)
+		}
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, identifier := range []string{"machine-099", "machine-100"} {
+		go func(identifier string) {
+			<-start
+			_, err := takeDeviceSeat(s, ctx, lic, identifier, max)
+			errs <- err
+		}(identifier)
+	}
+	close(start)
+
+	granted := 0
+	limited := 0
+	for range 2 {
+		switch err := <-errs; {
+		case err == nil:
+			granted++
+		case errors.Is(err, store.ErrActivationLimitReached):
+			limited++
+		default:
+			t.Fatalf("concurrent final-slot activation = %v", err)
+		}
+	}
+	if granted != 1 || limited != 1 {
+		t.Fatalf("final-slot results: %d granted, %d limited; want 1 and 1", granted, limited)
+	}
+	count, err := s.CountDeviceSeats(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("count device seats: %v", err)
+	}
+	if count != max {
+		t.Fatalf("device seats = %d, want exactly %d", count, max)
+	}
+}
+
 func TestDeviceSeatExactlyOneHundredDevices(t *testing.T) {
 	s := setupTestDB(t)
 	defer s.Close()

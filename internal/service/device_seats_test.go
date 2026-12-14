@@ -215,6 +215,75 @@ func TestDeviceSeatVerifyFailsClosedAfterExpiry(t *testing.T) {
 	}
 }
 
+func TestDeviceSeatExpiryIsIsolatedPerDevice(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	svc, privateKey := newDeviceSeatService(t, s)
+
+	first, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-a", IdentifierType: "device",
+	})
+	if err != nil {
+		t.Fatalf("activate first device: %v", err)
+	}
+	second, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-b", IdentifierType: "device",
+	})
+	if err != nil {
+		t.Fatalf("activate second device: %v", err)
+	}
+	if _, err := s.DB.NewRaw(
+		"UPDATE device_seats SET valid_until = now() - interval '1 second' WHERE id = ?",
+		first.DeviceSeatID,
+	).Exec(ctx); err != nil {
+		t.Fatalf("expire first device seat: %v", err)
+	}
+
+	_, err = svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-a",
+	})
+	var appErr *apperr.AppError
+	if !errors.As(err, &appErr) || appErr.Code != "LICENSE_NOT_FOUND" || appErr.Status != 404 {
+		t.Fatalf("expired device verification error = %v, want 404 LICENSE_NOT_FOUND", err)
+	}
+	_, err = svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-a", IdentifierType: "device",
+	})
+	appErr = nil
+	if !errors.As(err, &appErr) || appErr.Code != "DEVICE_SEAT_EXPIRED" || appErr.Status != 403 {
+		t.Fatalf("expired device reactivation error = %v, want 403 DEVICE_SEAT_EXPIRED", err)
+	}
+
+	verified, err := svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-b", Nonce: "verify-active-b",
+	})
+	if err != nil {
+		t.Fatalf("verify active second device: %v", err)
+	}
+	token, err := license.Verify(verified.Token, license.PublicKey(privateKey))
+	if err != nil {
+		t.Fatalf("verify second device token: %v", err)
+	}
+	if token.DeviceSeatID != second.DeviceSeatID {
+		t.Fatalf("second token seat id = %q, want %q", token.DeviceSeatID, second.DeviceSeatID)
+	}
+	if second.ValidUntil == nil || token.ValidUntil != second.ValidUntil.Unix() {
+		t.Fatalf("second token vun = %d, want %v", token.ValidUntil, second.ValidUntil)
+	}
+	if token.ExpiresAt > token.ValidUntil {
+		t.Fatalf("second token expires at %d, after device deadline %d", token.ExpiresAt, token.ValidUntil)
+	}
+	count, err := s.CountDeviceSeats(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("count device seats: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("device seats after expired reactivation = %d, want 2", count)
+	}
+}
+
 func TestDeviceSeatAdminChangesControlOnlineVerification(t *testing.T) {
 	s := setupDeviceSeatServiceDB(t)
 	defer s.Close()
