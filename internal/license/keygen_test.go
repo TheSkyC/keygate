@@ -3,6 +3,7 @@ package license
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGenerateKey(t *testing.T) {
@@ -17,6 +18,56 @@ func TestGenerateKey(t *testing.T) {
 	for i := 1; i < 5; i++ {
 		if len(parts[i]) != 8 {
 			t.Errorf("segment %d should be 8 chars, got %d: %s", i, len(parts[i]), parts[i])
+		}
+	}
+}
+
+func TestNormalizeCustomKey(t *testing.T) {
+	key, err := NormalizeCustomKey("  free_test-01  ")
+	if err != nil || key != "FREE_TEST-01" {
+		t.Fatalf("NormalizeCustomKey = %q, %v", key, err)
+	}
+	for _, raw := range []string{"", "FREE KEY", "密钥", strings.Repeat("A", MaxCustomKeyLength+1)} {
+		if _, err := NormalizeCustomKey(raw); err == nil {
+			t.Fatalf("NormalizeCustomKey(%q) unexpectedly succeeded", raw)
+		}
+	}
+}
+
+func TestExpandKeyTemplate(t *testing.T) {
+	now := time.Date(2026, 12, 14, 23, 30, 0, 0, time.FixedZone("CST", 8*60*60))
+	key, err := ExpandKeyTemplate("free-{batch}-{seq}-{date}", KeyTemplateContext{
+		BatchID: "a1b2c3d4-e5f6-7890-abcd-ef1234567890", Sequence: 12, Count: 100, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "FREE-A1B2C3D4-0012-20261214" {
+		t.Fatalf("ExpandKeyTemplate = %q", key)
+	}
+
+	key, err = ExpandKeyTemplate("FREE-{random}", KeyTemplateContext{
+		BatchID: "b", Sequence: 1, Count: 1, Now: now,
+	})
+	if err != nil || !strings.HasPrefix(key, "FREE-") || len(key) != len("FREE-")+8 {
+		t.Fatalf("random template = %q, %v", key, err)
+	}
+}
+
+func TestNormalizeKeyTemplateRejectsUnsafeTemplates(t *testing.T) {
+	for _, tc := range []struct {
+		template string
+		count    int
+	}{
+		{"FREE", 2},
+		{"FREE-{date}", 2},
+		{"FREE-{unknown}", 2},
+		{"FREE-{seq", 2},
+		{"FREE {seq}", 2},
+		{strings.Repeat("A", MaxCustomKeyLength+1), 1},
+	} {
+		if _, err := NormalizeKeyTemplate(tc.template, tc.count); err == nil {
+			t.Fatalf("NormalizeKeyTemplate(%q, %d) unexpectedly succeeded", tc.template, tc.count)
 		}
 	}
 }
