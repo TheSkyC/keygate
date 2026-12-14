@@ -36,7 +36,7 @@ func TestFirstActivationTokenCarriesStartedTerm(t *testing.T) {
 	plan := &model.Plan{
 		ProductID: product.ID, Name: "Day pass", Slug: "day-pass-" + suffix,
 		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: 1,
-		ActivationTermDays: 1,
+		GraceDays: 7, ActivationTermDays: 1,
 	}
 	if err := s.CreatePlan(ctx, plan); err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -75,7 +75,29 @@ func TestFirstActivationTokenCarriesStartedTerm(t *testing.T) {
 	if token.ValidUntil != fresh.ValidUntil.Unix() {
 		t.Fatalf("token vun = %d, want committed deadline %d", token.ValidUntil, fresh.ValidUntil.Unix())
 	}
+	if token.GraceDays != 0 {
+		t.Fatalf("token grace = %d, want 0 for an activation-started term", token.GraceDays)
+	}
+	if token.ExpiresAt != fresh.ValidUntil.Unix() {
+		t.Fatalf("token expires at %d, want exact activation deadline %d", token.ExpiresAt, fresh.ValidUntil.Unix())
+	}
 	if got := fresh.ValidUntil.Sub(*fresh.ActivatedAt); got != 24*time.Hour {
 		t.Fatalf("activation term = %v, want 24h", got)
+	}
+}
+
+func TestActivationTermLicenseHasNoGrace(t *testing.T) {
+	deadline := time.Now().Add(-time.Minute)
+	lic := &model.License{
+		Status:             model.StatusActive,
+		ActivationTermDays: 1,
+		ValidUntil:         &deadline,
+		Plan:               &model.Plan{GraceDays: 7},
+	}
+	if err := LicenseUsable(lic); err == nil {
+		t.Fatal("activation-started term was still usable after its exact deadline")
+	}
+	if lic.GraceDays() != 0 {
+		t.Fatalf("activation-started term grace = %d, want 0", lic.GraceDays())
 	}
 }

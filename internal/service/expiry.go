@@ -114,10 +114,7 @@ func (c *ExpiryChecker) ExpireGracePeriodLicenses(ctx context.Context) {
 		return
 	}
 	for _, lic := range licenses {
-		graceDays := 7
-		if lic.Plan != nil {
-			graceDays = lic.Plan.GraceDays
-		}
+		graceDays := lic.GraceDays()
 		grace := time.Duration(graceDays) * 24 * time.Hour
 		if time.Now().After(lic.ValidUntil.Add(grace)) {
 			// Re-checked in the write itself, against the plan as it

@@ -179,3 +179,30 @@ func TestCreateRejectsFixedExpiryWithActivationTerm(t *testing.T) {
 		t.Fatalf("create returned %v, want ErrActivationTermConflict", err)
 	}
 }
+
+func TestExpireActivationTermIgnoresPlanGrace(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	plan, lic := activationTermFixture(t, s, ctx, 1, 1)
+	if _, err := s.DB.NewRaw(
+		"UPDATE plans SET grace_days = 7 WHERE id = ?", plan.ID,
+	).Exec(ctx); err != nil {
+		t.Fatalf("set plan grace: %v", err)
+	}
+	if _, err := s.DB.NewRaw(
+		"UPDATE licenses SET activated_at = now() - interval '2 days', valid_until = now() - interval '1 minute' WHERE id = ?",
+		lic.ID,
+	).Exec(ctx); err != nil {
+		t.Fatalf("set expired activation term: %v", err)
+	}
+
+	ok, err := s.ExpireLicenseAfterGrace(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("expire activation term: %v", err)
+	}
+	if !ok {
+		t.Fatal("activation-started term remained active through the plan grace period")
+	}
+}

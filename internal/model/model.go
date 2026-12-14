@@ -522,13 +522,21 @@ type License struct {
 }
 
 // GraceDays is how many days past ValidUntil the licence's key keeps
-// working, from its plan (7 without one). A trial that moves to its
-// plan's fallback plan when it ends keeps at least one: the hourly sweep
-// moves it, and until then it must not read as expired, as it would on
-// a plan with no grace. A trial Stripe bills is Stripe's to settle and
-// keeps the plan's number.
+// working, from its plan (7 without one). A finite term started by first
+// activation has no grace: its deadline is the exact duration the card
+// sold. A trial that moves to its plan's fallback plan when it ends keeps
+// at least one: the hourly sweep moves it, and until then it must not
+// read as expired, as it would on a plan with no grace. A trial Stripe
+// bills is Stripe's to settle and keeps the plan's number.
 // Any other trial has none: the sweep expires it at its end date.
 func (l *License) GraceDays() int {
+	// A finite activation-started term is an exact pass duration. Applying
+	// the plan's subscription grace on top would turn a one-day pass into
+	// eight days on the default plan settings, and would let the signed
+	// token outlive the committed valid_until.
+	if l.ActivationTermDays > 0 {
+		return 0
+	}
 	if l.Plan == nil {
 		return 7
 	}

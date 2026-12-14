@@ -739,7 +739,10 @@ func (s *Store) ExpireLicenseAfterGrace(ctx context.Context, id string) (ok bool
 	return s.expireLicenseWhere(ctx, id, func(q *bun.UpdateQuery) *bun.UpdateQuery {
 		return q.Where("status IN (?)", bun.List([]string{model.StatusActive, model.StatusPastDue})).
 			Where("valid_until IS NOT NULL").
-			Where("valid_until < now() - make_interval(days => COALESCE((SELECT p.grace_days FROM plans p WHERE p.id = ?TableAlias.plan_id), 7))")
+			Where(`valid_until < now() - make_interval(days => CASE
+				WHEN ?TableAlias.activation_term_days > 0 THEN 0
+				ELSE COALESCE((SELECT p.grace_days FROM plans p WHERE p.id = ?TableAlias.plan_id), 7)
+			END)`)
 	})
 }
 
