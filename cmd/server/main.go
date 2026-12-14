@@ -285,6 +285,7 @@ func main() {
 		os.Exit(1)
 	}
 	licenseSvc := service.NewLicenseService(db, licenseSigningPriv, logger, bf, webhookSvc)
+	licenseSvc.SetEmail(emailSvc)
 	usageSvc := service.NewUsageService(db, webhookSvc, emailSvc, logger, cfg.QuotaWarningThreshold)
 	seatSvc := service.NewSeatService(db, webhookSvc, emailSvc, logger, cfg.BaseURL)
 	entitlementSvc := service.NewEntitlementService(db, logger)
@@ -795,11 +796,19 @@ func main() {
 		lic.POST("/download", releasePublicH.Download)
 	}
 
-	// Public invite acceptance — the token is proof of email
-	// ownership (we mailed it to the invitee), so no session auth
-	// is required, but we DO want rate limiting against token
-	// guessing. Live outside /license/* on purpose: this endpoint
-	// has nothing to do with the SDK identity.
+	// A keyless app renews its token here at every start, so it gets the
+	// license endpoints' budget (in its own bucket), not a sign-up's.
+	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute), licenseH.StartTrial)
+
+	// Public invite preview and acceptance — the token is what was
+	// mailed to the invitee, so no session auth is required (and
+	// accepting starts none), but we DO want rate limiting against
+	// token guessing; both share one bucket. They live outside
+	// /license/* on purpose: they have nothing to do with the SDK
+	// identity.
+	v1.POST("/invites/preview",
+		middleware.RateLimitByIPScoped("invites", 60, time.Minute),
+		authH.PreviewInvite(seatSvc))
 	v1.POST("/invites/accept",
 		middleware.RateLimitByIPScoped("invites", 60, time.Minute),
 		authH.AcceptInvite(seatSvc))
@@ -1124,6 +1133,8 @@ func main() {
 		admin.GET("/products/:id", adminH.GetProduct)
 		admin.POST("/products", adminH.CreateProduct)
 		admin.PUT("/products/:id", adminH.UpdateProduct)
+		admin.GET("/products/:id/trial-claims", adminH.ListTrialClaims)
+		admin.POST("/products/:id/trial-claims/:claim_id/reset", adminH.ResetTrialClaim)
 		admin.DELETE("/products/:id", adminH.DeleteProduct)
 
 		admin.GET("/plans", adminH.ListPlans)

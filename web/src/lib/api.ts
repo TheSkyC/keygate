@@ -233,6 +233,8 @@ export const checkout = {
 // generic error so an attacker can't probe token validity; only a valid
 // invitation with no seat free says so (SEAT_LIMIT).
 export const invites = {
+  // Looks the invitation up without accepting it.
+  preview: (token: string) => post<{ email: string; product_name?: string }>("/invites/preview", { token }),
   accept: (token: string) =>
     post<{ user_id: string; email: string; license_id: string; product_name?: string; role: string }>(
       "/invites/accept",
@@ -355,6 +357,16 @@ function listQuery(params?: Record<string, string | number | undefined>) {
 
 export type Paged<T> = T & { total: number; limit: number; offset: number }
 
+// A device's use of its one trial of a product (one trial per device).
+// license_id is null once that license was deleted.
+export interface TrialClaim {
+  id: string
+  license_id: string | null
+  created_at: string
+  reset_at: string | null
+  reset_by: string | null
+}
+
 export const admin = {
   stats: () => get<Stats>("/admin/stats"),
 
@@ -371,6 +383,10 @@ export const admin = {
   }) => post<Product>("/admin/products", data),
   updateProduct: (id: string, data: Partial<Product>) => put<Product>(`/admin/products/${id}`, data),
   deleteProduct: (id: string) => del(`/admin/products/${id}`),
+  listTrialClaims: (productId: string, params?: { identifier?: string; limit?: number; offset?: number }) =>
+    get<Paged<{ claims: TrialClaim[] }>>(`/admin/products/${productId}/trial-claims?${listQuery(params)}`),
+  resetTrialClaim: (productId: string, claimId: string) =>
+    post<{ reset: boolean }>(`/admin/products/${productId}/trial-claims/${claimId}/reset`),
 
   listPlans: (params?: { product_id?: string; search?: string; limit?: number; offset?: number }) =>
     get<Paged<{ plans: Plan[] }>>(`/admin/plans?${listQuery(params)}`),
@@ -786,6 +802,9 @@ export interface Product {
   slug: string
   type: string
   license_prefix: string
+  device_trial_enforcement?: boolean
+  keyless_trials?: boolean
+  has_trial_history?: boolean
   minimum_supported_version?: string
   minimum_supported_message?: string
   require_signing: boolean

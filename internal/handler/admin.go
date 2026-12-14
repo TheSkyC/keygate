@@ -414,6 +414,11 @@ func (h *AdminHandler) updatePlan(c *gin.Context, p *model.Plan, needsGatedFeed,
 				return problem
 			}
 		}
+		if slices.Contains(cols, "license_model") && p.LicenseModel == "floating" {
+			if err := store.GuardKeylessTrialsIn(ctx, tx, p.ID); err != nil {
+				return err
+			}
+		}
 		if err := store.UpdatePlanIn(ctx, tx, p, cols...); err != nil {
 			return err
 		}
@@ -576,6 +581,18 @@ func (h *AdminHandler) ListProducts(c *gin.Context) {
 		response.Internal(c, err)
 		return
 	}
+	ids := make([]string, len(products))
+	for i := range products {
+		ids[i] = products[i].ID
+	}
+	withHistory, err := h.Store.ProductsWithTrialClaims(c, ids)
+	if err != nil {
+		response.Internal(c, err)
+		return
+	}
+	for i := range products {
+		products[i].HasTrialHistory = withHistory[products[i].ID]
+	}
 	listOK(c, "products", products, total, page)
 }
 
@@ -680,6 +697,8 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		FeedLicenseRequired     *bool   `json:"feed_license_required"`
 		DownloadURL             *string `json:"download_url"`
 		LicensePrefix           *string `json:"license_prefix"`
+		DeviceTrialEnforcement  *bool   `json:"device_trial_enforcement"`
+		KeylessTrials           *bool   `json:"keyless_trials"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request body")
@@ -762,6 +781,22 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 		}
 		p.Type = req.Type
 		cols = append(cols, "type")
+	}
+	if req.DeviceTrialEnforcement != nil {
+		p.DeviceTrialEnforcement = *req.DeviceTrialEnforcement
+		cols = append(cols, "device_trial_enforcement")
+	}
+	if req.KeylessTrials != nil {
+		p.KeylessTrials = *req.KeylessTrials
+		cols = append(cols, "keyless_trials")
+	}
+	if p.KeylessTrials && !p.DeviceTrialEnforcement {
+		response.BadRequest(c, "keyless trials require device trial enforcement")
+		return
+	}
+	if p.DeviceTrialEnforcement && !model.ProductSupports(p.Type, model.CapActivations) {
+		response.BadRequest(c, "device trials require a product that supports activation")
+		return
 	}
 	if req.MinimumSupportedVersion != nil {
 		v := strings.TrimSpace(*req.MinimumSupportedVersion)
@@ -970,6 +1005,13 @@ func (h *AdminHandler) UpdateProduct(c *gin.Context) {
 			response.Err(c, http.StatusConflict, "DUPLICATE", "product slug already exists")
 			return
 		}
+		// A concurrent edit changed the other half of the trials setting
+		// after this request checked it.
+		if strings.Contains(err.Error(), "products_keyless_trials_need_limit") ||
+			strings.Contains(err.Error(), "products_device_trials_need_activation") {
+			response.Err(c, http.StatusConflict, "CONFLICT", "the product's trial settings changed meanwhile; reload and try again")
+			return
+		}
 		response.Internal(c, err)
 		return
 	}
@@ -1174,9 +1216,12 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		Slug            string `json:"slug" binding:"required"`
 		LicenseType     string `json:"license_type" binding:"required"`
 		BillingInterval string `json:"billing_interval"`
-		MaxActivations  int    `json:"max_activations"`
-		MaxSeats        int    `json:"max_seats"`
-		TrialDays       int    `json:"trial_days"`
+		// Pointer so "omitted" (default to 3 where the product
+		// supports activations) and an explicit 0 (no devices, as
+		// UpdatePlan already accepts) stay distinguishable.
+		MaxActivations *int `json:"max_activations"`
+		MaxSeats       int  `json:"max_seats"`
+		TrialDays      int  `json:"trial_days"`
 		// Pointers so "omitted" (use the default) and an explicit 0
 		// ("no grace", "no timeout") stay distinguishable. Before, a
 		// zero-grace plan could only be made with a second PUT.
@@ -1255,8 +1300,12 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		response.BadRequest(c, "activation_term_days is only available on perpetual plans")
 		return
 	}
+	maxActivations := 0
+	if req.MaxActivations != nil {
+		maxActivations = *req.MaxActivations
+	}
 	if err := validatePlanNumericBounds(planBounds{
-		MaxActivations:     req.MaxActivations,
+		MaxActivations:     maxActivations,
 		MaxSeats:           req.MaxSeats,
 		TrialDays:          req.TrialDays,
 		GraceDays:          graceDays,
@@ -1286,7 +1335,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		response.NotFound(c, "product not found")
 		return
 	}
-	if req.MaxActivations > 0 && !model.ProductSupports(prod.Type, model.CapActivations) {
+	if maxActivations > 0 && !model.ProductSupports(prod.Type, model.CapActivations) {
 		response.Err(c, http.StatusBadRequest, "INCOMPATIBLE_PRODUCT_TYPE",
 			"max_activations is not supported for "+prod.Type+" products (use a hybrid or desktop product)")
 		return
@@ -1296,11 +1345,13 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 			"max_seats is not supported for "+prod.Type+" products (use a hybrid or saas product)")
 		return
 	}
-	// Default MaxActivations only when the product supports activations.
-	// Otherwise leave it 0 (the column accepts zero and the runtime
-	// guards prevent activation-family endpoints from being called).
-	if req.MaxActivations <= 0 && model.ProductSupports(prod.Type, model.CapActivations) {
-		req.MaxActivations = 3
+	// Default MaxActivations only when the field was omitted and the
+	// product supports activations. An explicit 0 is kept (no devices),
+	// matching UpdatePlan; products without activations stay at 0 (the
+	// runtime guards prevent activation-family endpoints from being
+	// called).
+	if req.MaxActivations == nil && model.ProductSupports(prod.Type, model.CapActivations) {
+		maxActivations = 3
 	}
 	if licenseModel == "floating" && !model.ProductSupports(prod.Type, model.CapActivations) {
 		response.Err(c, http.StatusBadRequest, "INCOMPATIBLE_PRODUCT_TYPE",
@@ -1359,7 +1410,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		Slug:                 req.Slug,
 		LicenseType:          req.LicenseType,
 		BillingInterval:      billingInterval,
-		MaxActivations:       req.MaxActivations,
+		MaxActivations:       maxActivations,
 		MaxSeats:             req.MaxSeats,
 		TrialDays:            req.TrialDays,
 		GraceDays:            graceDays,
@@ -1871,6 +1922,11 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		if errors.Is(err, store.ErrPlanHasLicenses) {
 			response.Err(c, http.StatusConflict, "HAS_LICENSES",
 				"cannot change the license type of a plan that has licenses; move them to another plan first")
+			return
+		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "HAS_KEYLESS_TRIALS",
+				"cannot make a plan with keyless trials floating: their apps have no key to check out with; move them to another plan first")
 			return
 		}
 		if feedGateRefused(c, err) {
@@ -4535,6 +4591,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 		if locked.StripeSubscriptionID != "" && newPlan.ID != locked.PlanID {
 			return errStripeBilledPlanChange
 		}
+		// A keyless trial stays on a standard plan: its app has no key to
+		// check out a floating one with.
+		if locked.KeylessTrial() && newPlan.LicenseModel == "floating" {
+			return store.ErrPlanHasKeylessTrials
+		}
 
 		// Nobody is removed by a change of plan, as in the portal's
 		// downgrade: with more people on or invited to the licence than
@@ -4696,6 +4757,11 @@ func (h *AdminHandler) ChangeLicensePlan(c *gin.Context) {
 			response.Conflict(c, "SEATS_IN_USE",
 				fmt.Sprintf("%d people are on or invited to this license; remove %d before moving it to a plan with %d seats", seats.inUse, seats.inUse-seats.limit, seats.limit),
 				gin.H{"in_use": seats.inUse, "seat_limit": seats.limit})
+			return
+		}
+		if errors.Is(err, store.ErrPlanHasKeylessTrials) {
+			response.Err(c, http.StatusConflict, "KEYLESS_TRIAL",
+				"a keyless trial cannot move to a floating plan: its app has no key to check out with")
 			return
 		}
 		if errors.Is(err, errStripeBilledPlanChange) {

@@ -825,7 +825,7 @@ func (s *Store) MoveEndedTrialToFallback(ctx context.Context, id string, before 
 			}
 			return syncSubscriptionStatus(ctx, tx, lic.ID, model.StatusExpired)
 		}
-		if from.TrialFallbackPlanID == "" || lic.StripeSubscriptionID != "" {
+		if from.TrialFallbackPlanID == "" || lic.StripeSubscriptionID != "" || lic.SignupSource == model.SignupSourceKeyless {
 			return expire("")
 		}
 		// FOR SHARE: blocks an edit of the fallback (a new price, a
@@ -907,9 +907,7 @@ func (s *Store) ExportLicenses(ctx context.Context, productID, status string) ([
 	if productID != "" {
 		q = q.Where("license.product_id = ?", productID)
 	}
-	if status != "" {
-		q = q.Where("license.status = ?", status)
-	}
+	q = whereLicenseStatus(q, status)
 	err := q.Scan(ctx)
 	return out, err
 }

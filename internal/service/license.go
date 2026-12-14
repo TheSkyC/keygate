@@ -38,11 +38,16 @@ type LicenseService struct {
 	logger     *slog.Logger
 	failures   FailureTracker
 	webhook    *WebhookService
+	// email sends the activation-limit notice; nil sends none.
+	email *EmailService
 }
 
 func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slog.Logger, failures FailureTracker, webhook *WebhookService) *LicenseService {
 	return &LicenseService{store: s, signingKey: signingKey, logger: logger, failures: failures, webhook: webhook}
 }
+
+// SetEmail attaches the email service, for the activation-limit notice.
+func (s *LicenseService) SetEmail(e *EmailService) { s.email = e }
 
 // SigningPublicKey returns the ed25519 public key that pairs with
 // the service's signing key. Exposed so handlers can serve it on
@@ -72,6 +77,8 @@ type ActivateResult struct {
 	LicenseID string         `json:"license_id"`
 	Token     string         `json:"token"`
 	Meta      map[string]any `json:"meta"`
+	// TrialExpiresAt is set by StartTrial (keyless trials).
+	TrialExpiresAt *time.Time `json:"trial_expires_at,omitempty"`
 }
 
 func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*ActivateResult, error) {
@@ -154,6 +161,10 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		if errors.Is(err, store.ErrKeyRevoked) {
 			return nil, licenseNotFound()
 		}
+		if errors.Is(err, store.ErrTrialClaimExists) {
+			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
+			return nil, trialAlreadyUsed()
+		}
 		if errors.Is(err, store.ErrDeviceHeld) {
 			return nil, apperr.Conflict("DEVICE_HELD",
 				"this device is activated with another key on this license; the license owner can remove it in the portal")
@@ -185,6 +196,9 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		if err.Error() == "activation limit reached" {
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
 			count, _ := s.store.CountActivations(ctx, lic.ID)
+			// Off the request path: the refused client is not kept
+			// waiting on webhook and mail bookkeeping.
+			go s.NotifyLimitReached(context.WithoutCancel(ctx), lic, seatID, max, count)
 			return nil, apperr.WithDetails(
 				apperr.Conflict("ACTIVATION_LIMIT", "maximum activations reached"),
 				map[string]any{"max": max, "current": count},
