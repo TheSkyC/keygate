@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1778,16 +1779,31 @@ func TestSeats_DowngradeOfAnEndingSubscription(t *testing.T) {
 func TestSeats_SlowDowngradeHoldsNothingUp(t *testing.T) {
 	f := newSeatFixture(t, 40)                                               // 40 seats × 2 = 80 devices
 	p := f.preview(fmt.Sprintf(`{"license_id":%q,"quantity":20}`, f.lic.ID)) // 40 devices
-	f.fake.delay = 2 * time.Second
+	inner := f.fake.serve(t)
+	updateStarted := make(chan struct{})
+	releaseUpdate := make(chan struct{})
+	var startedOnce, releaseOnce sync.Once
+	unblockUpdate := func() { releaseOnce.Do(func() { close(releaseUpdate) }) }
+	defer unblockUpdate()
+	stubStripe(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/subscriptions/"+f.lic.StripeSubscriptionID {
+			startedOnce.Do(func() { close(updateStarted) })
+			<-releaseUpdate
+		}
+		inner(w, r)
+	})
 	done := make(chan int, 1)
 	go func() {
 		c, _ := f.change(p, "")
 		done <- c
 	}()
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-updateStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("downgrade never reached Stripe")
+	}
 	const n = 60
 	errs := make(chan error, n)
-	start := time.Now()
 	for i := range n {
 		go func() {
 			errs <- f.s.ActivateWithinLimit(f.ctx, &model.Activation{LicenseID: f.lic.ID, Identifier: fmt.Sprintf("slow-%d-%s", i, f.suffix), IdentifierType: "device"}, 80)
@@ -1795,18 +1811,26 @@ func TestSeats_SlowDowngradeHoldsNothingUp(t *testing.T) {
 	}
 	got := 0
 	for range n {
-		if <-errs == nil {
-			got++
+		select {
+		case err := <-errs:
+			if err == nil {
+				got++
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("activations waited for the Stripe downgrade")
 		}
-	}
-	if time.Since(start) > time.Second {
-		t.Fatalf("activations took %v while a downgrade waited on Stripe, want no wait", time.Since(start))
 	}
 	if got != 40 {
 		t.Fatalf("%d activations got in, want the 40 the downgrade leaves", got)
 	}
-	if c := <-done; c != http.StatusOK {
-		t.Fatalf("downgrade = %d", c)
+	unblockUpdate()
+	select {
+	case c := <-done:
+		if c != http.StatusOK {
+			t.Fatalf("downgrade = %d", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("downgrade did not finish after Stripe answered")
 	}
 }
 
