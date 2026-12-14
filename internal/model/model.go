@@ -279,9 +279,13 @@ type Plan struct {
 	// device activates. 0 disables this and keeps the plan's ordinary
 	// valid_until behaviour. Only perpetual plans may set it. The legacy
 	// day field mirrors whole days for older API clients.
-	ActivationTermMinutes int    `bun:",notnull" json:"activation_term_minutes"`
-	ActivationTermDays    int    `bun:",notnull" json:"activation_term_days"`
-	StripePriceID         string `json:"stripe_price_id,omitempty"`
+	ActivationTermMinutes int `bun:",notnull" json:"activation_term_minutes"`
+	ActivationTermDays    int `bun:",notnull" json:"activation_term_days"`
+	// ActivationTermScope decides whether the activation term starts once
+	// for the whole licence ("license") or independently for each device
+	// seat ("device"). Old rows default to "license".
+	ActivationTermScope string `bun:",notnull,default:'license'" json:"activation_term_scope"`
+	StripePriceID       string `json:"stripe_price_id,omitempty"`
 	// Maintenance period, perpetual plans only. UpdatesDays is how
 	// long a purchase includes updates for (0 = for life). A renewal
 	// is a one-time purchase of RenewalDays more, sold at
@@ -433,11 +437,15 @@ type License struct {
 	// issued. The first successful activation writes ValidUntil from the
 	// database clock; later activations never reset it. ActivationTermDays
 	// remains the whole-day compatibility representation.
-	ActivationTermMinutes int        `bun:",notnull" json:"activation_term_minutes"`
-	ActivationTermDays    int        `bun:",notnull" json:"activation_term_days"`
-	ActivatedAt           *time.Time `json:"activated_at,omitempty"`
-	ValidFrom             time.Time  `bun:",notnull,default:now()" json:"valid_from"`
-	ValidUntil            *time.Time `json:"valid_until,omitempty"`
+	ActivationTermMinutes int `bun:",notnull" json:"activation_term_minutes"`
+	ActivationTermDays    int `bun:",notnull" json:"activation_term_days"`
+	// ActivationTermScope is frozen from the plan at issue time. "license"
+	// preserves the original shared countdown; "device" gives every device
+	// seat its own countdown.
+	ActivationTermScope string     `bun:",notnull,default:'license'" json:"activation_term_scope"`
+	ActivatedAt         *time.Time `json:"activated_at,omitempty"`
+	ValidFrom           time.Time  `bun:",notnull,default:now()" json:"valid_from"`
+	ValidUntil          *time.Time `json:"valid_until,omitempty"`
 	// UpdatesUntil ends the maintenance period of a perpetual license:
 	// the license stays valid, but releases published after this date
 	// cannot be installed. Nil means no separate limit — the license
@@ -664,6 +672,9 @@ type Activation struct {
 	// SeatID is the member whose key activated the device; empty for
 	// the owner's key. Removing the member removes the device.
 	SeatID string `bun:",nullzero" json:"seat_id,omitempty"`
+	// DeviceSeatID links a device activation to its durable, independently
+	// timed seat. Empty for legacy licence-scoped activations.
+	DeviceSeatID string `bun:",nullzero" json:"device_seat_id,omitempty"`
 	// PredatesMemberKeys marks a device activated with the licence's
 	// key before members had keys of their own, when members used that
 	// key: it may move, once, to the member whose key activates it (see
@@ -672,6 +683,52 @@ type Activation struct {
 	// MemberEmail is that member's address, filled in where devices are
 	// shown (see Store.FillMemberEmails).
 	MemberEmail string `bun:"-" json:"member_email,omitempty"`
+
+	License *License `bun:"rel:belongs-to,join:license_id=id" json:"license,omitempty"`
+}
+
+// Activation term scopes.
+const (
+	ActivationTermScopeLicense = "license"
+	ActivationTermScopeDevice  = "device"
+)
+
+// Device-seat expiry sources and derived statuses.
+const (
+	DeviceSeatExpiryAutomatic = "automatic"
+	DeviceSeatExpiryManual    = "manual"
+
+	DeviceSeatStatusActive  = "active"
+	DeviceSeatStatusExpired = "expired"
+	DeviceSeatStatusRevoked = "revoked"
+)
+
+// DeviceSeat is one durable device slot consumed by a shared licence key.
+// It is deliberately separate from Seat, which models team membership.
+type DeviceSeat struct {
+	bun.BaseModel `bun:"table:device_seats"`
+
+	ID                    string     `bun:",pk" json:"id"`
+	LicenseID             string     `bun:",notnull" json:"license_id"`
+	SeatNo                int        `bun:",notnull" json:"seat_no"`
+	DeviceIdentifier      string     `bun:",notnull" json:"-"`
+	IdentifierType        string     `bun:",notnull,default:''" json:"identifier_type"`
+	DeviceLabel           string     `bun:",notnull,default:''" json:"device_label,omitempty"`
+	ActivationTermMinutes int        `bun:",notnull" json:"activation_term_minutes"`
+	ActivatedAt           time.Time  `bun:",notnull" json:"activated_at"`
+	ValidUntil            time.Time  `bun:",notnull" json:"valid_until"`
+	ExpirySource          string     `bun:",notnull,default:'automatic'" json:"expiry_source"`
+	ExpiryNote            string     `bun:",notnull,default:''" json:"expiry_note,omitempty"`
+	RevokedAt             *time.Time `json:"revoked_at,omitempty"`
+	LastVerifiedAt        *time.Time `json:"last_verified_at,omitempty"`
+	CreatedAt             time.Time  `bun:",nullzero,default:now()" json:"created_at"`
+	UpdatedAt             time.Time  `bun:",nullzero,default:now()" json:"updated_at"`
+
+	// DeviceRef is a non-reversible reference filled by API responses; the
+	// full device fingerprint is never returned to the admin UI.
+	DeviceRef string `bun:"-" json:"device_ref,omitempty"`
+	// Status is derived from revoked_at and valid_until against database time.
+	Status string `bun:"-" json:"status,omitempty"`
 
 	License *License `bun:"rel:belongs-to,join:license_id=id" json:"license,omitempty"`
 }

@@ -45,6 +45,9 @@ func TestFirstActivationStartsTermOnce(t *testing.T) {
 	if lic.ActivationTermMinutes != 120 {
 		t.Fatalf("license activation term = %d minutes, want 120", lic.ActivationTermMinutes)
 	}
+	if lic.ActivationTermScope != model.ActivationTermScopeLicense {
+		t.Fatalf("license activation term scope = %q, want license", lic.ActivationTermScope)
+	}
 	before, err := s.FindLicenseByID(ctx, lic.ID)
 	if err != nil {
 		t.Fatalf("read unactivated license: %v", err)
@@ -85,6 +88,44 @@ func TestFirstActivationStartsTermOnce(t *testing.T) {
 	}
 	if second.ValidUntil == nil || !second.ValidUntil.Equal(validUntil) {
 		t.Fatalf("second activation changed valid_until: got %v, want %v", second.ValidUntil, validUntil)
+	}
+}
+
+func TestCreateLicenseFreezesActivationTermScope(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	suffix := time.Now().Format("150405.000000000")
+	product := &model.Product{Name: "Device Seat", Slug: "device-seat-" + suffix, Type: "desktop"}
+	if err := s.CreateProduct(ctx, product); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	plan := &model.Plan{
+		ProductID: product.ID, Name: "Device Seat", Slug: "device-seat-plan-" + suffix,
+		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: 100,
+		ActivationTermMinutes: 1440, ActivationTermDays: 1,
+		ActivationTermScope: model.ActivationTermScopeDevice,
+	}
+	if err := s.CreatePlan(ctx, plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	lic := &model.License{
+		ProductID: product.ID, PlanID: plan.ID, Email: "device-seat-" + suffix + "@example.com",
+		LicenseKey: "DEV-SEAT-" + suffix, Status: model.StatusActive,
+	}
+	if err := s.CreateLicenseWithSubscription(ctx, lic, plan); err != nil {
+		t.Fatalf("create license: %v", err)
+	}
+	if lic.ActivationTermScope != model.ActivationTermScopeDevice {
+		t.Fatalf("license activation term scope = %q, want device", lic.ActivationTermScope)
+	}
+	fresh, err := s.FindLicenseByID(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("read license: %v", err)
+	}
+	if fresh.ActivationTermScope != model.ActivationTermScopeDevice {
+		t.Fatalf("stored activation term scope = %q, want device", fresh.ActivationTermScope)
 	}
 }
 

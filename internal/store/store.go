@@ -734,6 +734,9 @@ func (s *Store) prepareLicenseForInsert(l *model.License) error {
 	if l.ID == "" {
 		l.ID = newID()
 	}
+	if l.ActivationTermScope == "" {
+		l.ActivationTermScope = model.ActivationTermScopeLicense
+	}
 	l.KeyHash = license.HashKey(l.LicenseKey)
 	if s.LicenseKeyAEAD != nil && l.LicenseKey != "" {
 		ct, err := s.LicenseKeyAEAD.Encrypt([]byte(l.LicenseKey), []byte(l.ID))
@@ -875,11 +878,12 @@ func (s *Store) createLicensesWithSubscription(ctx context.Context, licenses []*
 	// written at all; the caller reads the plan again and rebuilds.
 	var planType string
 	var planTrialDays, planUpdatesDays, planActivationTermMinutes int
+	var planActivationTermScope string
 	if plan != nil {
 		if err := tx.NewRaw(
-			"SELECT license_type, trial_days, updates_days, activation_term_minutes FROM plans WHERE id = ?",
+			"SELECT license_type, trial_days, updates_days, activation_term_minutes, activation_term_scope FROM plans WHERE id = ?",
 			plan.ID,
-		).Scan(ctx, &planType, &planTrialDays, &planUpdatesDays, &planActivationTermMinutes); err != nil {
+		).Scan(ctx, &planType, &planTrialDays, &planUpdatesDays, &planActivationTermMinutes, &planActivationTermScope); err != nil {
 			return err
 		}
 		if planType != plan.LicenseType {
@@ -910,6 +914,14 @@ func (s *Store) createLicensesWithSubscription(ctx context.Context, licenses []*
 			return fmt.Errorf("%w: %s now starts a %d-minute activation term, not %d",
 				ErrPlanChanged, plan.ID, planActivationTermMinutes, plan.ActivationTermMinutes)
 		}
+		requestedScope := plan.ActivationTermScope
+		if requestedScope == "" {
+			requestedScope = model.ActivationTermScopeLicense
+		}
+		if planActivationTermScope != requestedScope {
+			return fmt.Errorf("%w: %s now uses activation term scope %q, not %q",
+				ErrPlanChanged, plan.ID, planActivationTermScope, requestedScope)
+		}
 		for i, l := range licenses {
 			if planActivationTermMinutes > 0 && l.ValidUntil != nil {
 				return fmt.Errorf("%w: license %d has a fixed valid_until and cannot also start its term on activation",
@@ -917,6 +929,7 @@ func (s *Store) createLicensesWithSubscription(ctx context.Context, licenses []*
 			}
 			l.ActivationTermMinutes = planActivationTermMinutes
 			l.ActivationTermDays = planActivationTermMinutes / (24 * 60)
+			l.ActivationTermScope = planActivationTermScope
 		}
 	}
 

@@ -209,6 +209,9 @@ func (s *Store) CreatePlan(ctx context.Context, p *model.Plan) error {
 // feed gating lock is inserted by the same transaction that checked
 // the gate.
 func CreatePlanIn(ctx context.Context, db bun.IDB, p *model.Plan) error {
+	if p.ActivationTermScope == "" {
+		p.ActivationTermScope = model.ActivationTermScopeLicense
+	}
 	// The plan's first terms row is written by a trigger, so every
 	// writer leaves one — including an older replica or an operator
 	// at the psql prompt.

@@ -1228,6 +1228,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		GraceDays             *int   `json:"grace_days"`
 		ActivationTermMinutes *int   `json:"activation_term_minutes"`
 		ActivationTermDays    *int   `json:"activation_term_days"`
+		ActivationTermScope   string `json:"activation_term_scope"`
 		StripePriceID         string `json:"stripe_price_id"`
 		UpdatesDays           int    `json:"updates_days"`
 		RenewalDays           int    `json:"renewal_days"`
@@ -1300,6 +1301,11 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 	activationTermMinutes, activationTermDays := activationTermFromRequest(
 		req.ActivationTermMinutes, req.ActivationTermDays, 0, 0,
 	)
+	activationTermScope, err := normalizeActivationTermScope(req.ActivationTermScope)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
 	if activationTermMinutes > 0 && req.LicenseType != "perpetual" {
 		response.BadRequest(c, "activation term is only available on perpetual plans")
 		return
@@ -1356,6 +1362,10 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 	// called).
 	if req.MaxActivations == nil && model.ProductSupports(prod.Type, model.CapActivations) {
 		maxActivations = 3
+	}
+	if problem := activationTermScopeProblem(activationTermScope, req.LicenseType, activationTermMinutes, maxActivations); problem != "" {
+		response.BadRequest(c, problem)
+		return
 	}
 	if licenseModel == "floating" && !model.ProductSupports(prod.Type, model.CapActivations) {
 		response.Err(c, http.StatusBadRequest, "INCOMPATIBLE_PRODUCT_TYPE",
@@ -1420,6 +1430,7 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		GraceDays:             graceDays,
 		ActivationTermMinutes: activationTermMinutes,
 		ActivationTermDays:    activationTermDays,
+		ActivationTermScope:   activationTermScope,
 		StripePriceID:         req.StripePriceID,
 		UpdatesDays:           maint.UpdatesDays,
 		RenewalDays:           maint.RenewalDays,
@@ -1508,6 +1519,7 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		GraceDays             *int    `json:"grace_days"`
 		ActivationTermMinutes *int    `json:"activation_term_minutes"`
 		ActivationTermDays    *int    `json:"activation_term_days"`
+		ActivationTermScope   *string `json:"activation_term_scope"`
 		StripePriceID         *string `json:"stripe_price_id"`
 		UpdatesDays           *int    `json:"updates_days"`
 		RenewalDays           *int    `json:"renewal_days"`
@@ -1659,6 +1671,18 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		req.ActivationTermMinutes, req.ActivationTermDays,
 		p.ActivationTermMinutes, p.ActivationTermDays,
 	)
+	activationTermScope := p.ActivationTermScope
+	if activationTermScope == "" {
+		activationTermScope = model.ActivationTermScopeLicense
+	}
+	if req.ActivationTermScope != nil {
+		normalized, err := normalizeActivationTermScope(*req.ActivationTermScope)
+		if err != nil {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		activationTermScope = normalized
+	}
 	if licenseType != "perpetual" {
 		// A type change clears hidden term fields even when the client sends
 		// the value it held before the change. A request that keeps the plan
@@ -1669,8 +1693,14 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 			response.BadRequest(c, "activation term is only available on perpetual plans")
 			return
 		}
+		if licenseType == stored.LicenseType && req.ActivationTermScope != nil &&
+			activationTermScope != model.ActivationTermScopeLicense {
+			response.BadRequest(c, "activation term scope is only available on perpetual plans")
+			return
+		}
 		activationTermMinutes = 0
 		activationTermDays = 0
+		activationTermScope = model.ActivationTermScopeLicense
 	}
 
 	// Numeric-range validation. Pull from the request when the
@@ -1701,6 +1731,10 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	}
 	if req.TokenTTLDays != nil {
 		check.TokenTTLDays = *req.TokenTTLDays
+	}
+	if problem := activationTermScopeProblem(activationTermScope, licenseType, activationTermMinutes, check.MaxActivations); problem != "" {
+		response.BadRequest(c, problem)
+		return
 	}
 	if err := validatePlanNumericBounds(check); err != nil {
 		response.BadRequest(c, err.Error())
@@ -1770,6 +1804,10 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		p.ActivationTermMinutes = activationTermMinutes
 		p.ActivationTermDays = activationTermDays
 		cols = append(cols, "activation_term_minutes", "activation_term_days")
+	}
+	if req.ActivationTermScope != nil || licenseType != stored.LicenseType || p.ActivationTermScope != activationTermScope {
+		p.ActivationTermScope = activationTermScope
+		cols = append(cols, "activation_term_scope")
 	}
 	purchasePrice := p.StripePriceID
 	if req.StripePriceID != nil {
@@ -2404,6 +2442,33 @@ func activationTermFromRequest(minutes, days *int, currentMinutes, currentDays i
 	default:
 		return currentMinutes, currentDays
 	}
+}
+
+func normalizeActivationTermScope(raw string) (string, error) {
+	switch scope := strings.ToLower(strings.TrimSpace(raw)); scope {
+	case "", model.ActivationTermScopeLicense:
+		return model.ActivationTermScopeLicense, nil
+	case model.ActivationTermScopeDevice:
+		return model.ActivationTermScopeDevice, nil
+	default:
+		return "", errors.New("activation_term_scope must be license or device")
+	}
+}
+
+func activationTermScopeProblem(scope, licenseType string, minutes, maxActivations int) string {
+	if scope != model.ActivationTermScopeDevice {
+		return ""
+	}
+	if licenseType != "perpetual" {
+		return "device activation term scope is only available on perpetual plans"
+	}
+	if minutes <= 0 {
+		return "device activation term scope requires activation_term_minutes greater than 0"
+	}
+	if maxActivations <= 0 {
+		return "device activation term scope requires max_activations greater than 0"
+	}
+	return ""
 }
 
 // planBounds carries the numeric fields that share the same range
