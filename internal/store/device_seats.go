@@ -29,7 +29,45 @@ var (
 	// ErrActivationLimitReached keeps the old activation-limit error text,
 	// while giving callers a stable sentinel to inspect.
 	ErrActivationLimitReached = errors.New("activation limit reached")
+	// ErrDeviceSeatNotFound means the admin named a seat that does not
+	// belong to the named license.
+	ErrDeviceSeatNotFound = errors.New("device seat not found")
+	// ErrDeviceSeatInvalidExtension means an admin asked for a non-positive
+	// or otherwise unsafe extension.
+	ErrDeviceSeatInvalidExtension = errors.New("invalid device seat extension")
 )
+
+// MaxDeviceSeatExtensionMinutes bounds one admin extension to ten years.
+const MaxDeviceSeatExtensionMinutes = 10 * 365 * 24 * 60
+
+// DeviceSeatUsage counts every seat a licence has consumed. Expired and
+// revoked seats are deliberately included: seats are never recycled.
+type DeviceSeatUsage struct {
+	Consumed int `bun:"consumed" json:"consumed"`
+	Active   int `bun:"active" json:"active"`
+	Expired  int `bun:"expired" json:"expired"`
+	Revoked  int `bun:"revoked" json:"revoked"`
+}
+
+// DeviceSeatList is a page of device seats plus the usage counts and the
+// database clock used to derive their current status.
+type DeviceSeatList struct {
+	Seats             []*model.DeviceSeat
+	Total             int
+	Usage             DeviceSeatUsage
+	Now               time.Time
+	LicenseValidUntil *time.Time
+}
+
+// DeviceSeatChange records the before and after state of an admin change.
+// The handlers use the before rows for audit without a second read.
+type DeviceSeatChange struct {
+	Before            *model.DeviceSeat
+	After             *model.DeviceSeat
+	Now               time.Time
+	LicenseValidUntil *time.Time
+	Changed           bool
+}
 
 // DeviceSeatActivation is the result of taking or restoring a device seat.
 type DeviceSeatActivation struct {
@@ -347,12 +385,270 @@ func (s *Store) CountDeviceSeats(ctx context.Context, licenseID string) (int, er
 	return count, err
 }
 
-// findDeviceSeatIn is used by admin operations that lock one seat row.
+// ListDeviceSeats returns seats ordered by their stable seat number. Status
+// filtering uses the effective deadline: the earlier of the seat deadline and
+// an optional licence-wide deadline.
+func (s *Store) ListDeviceSeats(ctx context.Context, licenseID, status string, page Page) (*DeviceSeatList, error) {
+	now, licenseValidUntil, err := deviceSeatClockIn(ctx, s.DB, licenseID)
+	if err != nil {
+		return nil, err
+	}
+
+	baseWhere := `ds.license_id = ?`
+	args := []any{licenseID}
+	switch status {
+	case "", "all":
+	case "active":
+		baseWhere += ` AND ds.revoked_at IS NULL
+			AND LEAST(ds.valid_until, COALESCE(l.valid_until, ds.valid_until)) > ?`
+		args = append(args, now)
+	case "expired":
+		baseWhere += ` AND ds.revoked_at IS NULL
+			AND LEAST(ds.valid_until, COALESCE(l.valid_until, ds.valid_until)) <= ?`
+		args = append(args, now)
+	case "revoked":
+		baseWhere += ` AND ds.revoked_at IS NOT NULL`
+	default:
+		return nil, errors.New("invalid device seat status")
+	}
+
+	var out DeviceSeatList
+	out.Now = now
+	out.LicenseValidUntil = licenseValidUntil
+
+	if err := s.DB.NewRaw(`
+		SELECT COUNT(*)
+		  FROM device_seats ds
+		  JOIN licenses l ON l.id = ds.license_id
+		 WHERE `+baseWhere, args...).Scan(ctx, &out.Total); err != nil {
+		return nil, err
+	}
+
+	if err := s.DB.NewRaw(`
+		SELECT
+			COUNT(*) AS consumed,
+			COUNT(*) FILTER (
+				WHERE ds.revoked_at IS NULL
+				  AND LEAST(ds.valid_until, COALESCE(l.valid_until, ds.valid_until)) > ?
+			) AS active,
+			COUNT(*) FILTER (
+				WHERE ds.revoked_at IS NULL
+				  AND LEAST(ds.valid_until, COALESCE(l.valid_until, ds.valid_until)) <= ?
+			) AS expired,
+			COUNT(*) FILTER (WHERE ds.revoked_at IS NOT NULL) AS revoked
+		  FROM device_seats ds
+		  JOIN licenses l ON l.id = ds.license_id
+		 WHERE ds.license_id = ?`,
+		now, now, licenseID).Scan(ctx, &out.Usage); err != nil {
+		return nil, err
+	}
+
+	listArgs := append(append([]any{}, args...), page.Limit, page.Offset)
+	if err := s.DB.NewRaw(`
+		SELECT ds.*
+		  FROM device_seats ds
+		  JOIN licenses l ON l.id = ds.license_id
+		 WHERE `+baseWhere+`
+		 ORDER BY ds.seat_no ASC
+		 LIMIT ? OFFSET ?`, listArgs...).Scan(ctx, &out.Seats); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetDeviceSeatValidUntil moves one seat to an absolute deadline. The seat
+// row is locked so two admin writes cannot overwrite each other's audit
+// baseline or race with restore/revoke.
+func (s *Store) SetDeviceSeatValidUntil(ctx context.Context, licenseID, seatID string, validUntil time.Time, note *string) (*DeviceSeatChange, error) {
+	var out *DeviceSeatChange
+	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		now, licenseValidUntil, err := deviceSeatClockIn(ctx, tx, licenseID)
+		if err != nil {
+			return err
+		}
+		seat, err := findDeviceSeatIn(ctx, tx, licenseID, seatID)
+		if err != nil {
+			return err
+		}
+		before := *seat
+
+		var after model.DeviceSeat
+		if note != nil {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET valid_until = ?, expiry_source = ?,
+				       expiry_note = ?, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`,
+				validUntil.UTC(), model.DeviceSeatExpiryManual, *note, now, seatID, licenseID).Scan(ctx, &after)
+		} else {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET valid_until = ?, expiry_source = ?, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`,
+				validUntil.UTC(), model.DeviceSeatExpiryManual, now, seatID, licenseID).Scan(ctx, &after)
+		}
+		if err != nil {
+			return err
+		}
+		out = &DeviceSeatChange{
+			Before:            &before,
+			After:             &after,
+			Now:               now,
+			LicenseValidUntil: licenseValidUntil,
+			Changed:           true,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ExtendDeviceSeat adds minutes from max(now, current deadline), so extending
+// an expired seat makes it usable again while extending an active seat keeps
+// its remaining time.
+func (s *Store) ExtendDeviceSeat(ctx context.Context, licenseID, seatID string, minutes int, note *string) (*DeviceSeatChange, error) {
+	if minutes <= 0 || minutes > MaxDeviceSeatExtensionMinutes {
+		return nil, ErrDeviceSeatInvalidExtension
+	}
+	var out *DeviceSeatChange
+	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		now, licenseValidUntil, err := deviceSeatClockIn(ctx, tx, licenseID)
+		if err != nil {
+			return err
+		}
+		seat, err := findDeviceSeatIn(ctx, tx, licenseID, seatID)
+		if err != nil {
+			return err
+		}
+		before := *seat
+		base := now
+		if seat.ValidUntil.After(now) {
+			base = seat.ValidUntil
+		}
+		validUntil := base.Add(time.Duration(minutes) * time.Minute)
+
+		var after model.DeviceSeat
+		if note != nil {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET valid_until = ?, expiry_source = ?,
+				       expiry_note = ?, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`,
+				validUntil, model.DeviceSeatExpiryManual, *note, now, seatID, licenseID).Scan(ctx, &after)
+		} else {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET valid_until = ?, expiry_source = ?, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`,
+				validUntil, model.DeviceSeatExpiryManual, now, seatID, licenseID).Scan(ctx, &after)
+		}
+		if err != nil {
+			return err
+		}
+		out = &DeviceSeatChange{
+			Before:            &before,
+			After:             &after,
+			Now:               now,
+			LicenseValidUntil: licenseValidUntil,
+			Changed:           true,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// RevokeDeviceSeat marks a seat unusable immediately. Repeating the operation
+// is idempotent and preserves the original revocation timestamp.
+func (s *Store) RevokeDeviceSeat(ctx context.Context, licenseID, seatID string) (*DeviceSeatChange, error) {
+	return s.mutateDeviceSeatRevocation(ctx, licenseID, seatID, true)
+}
+
+// RestoreDeviceSeat lifts a revocation without extending the deadline. A seat
+// whose deadline already passed remains expired until an admin extends it.
+func (s *Store) RestoreDeviceSeat(ctx context.Context, licenseID, seatID string) (*DeviceSeatChange, error) {
+	return s.mutateDeviceSeatRevocation(ctx, licenseID, seatID, false)
+}
+
+func (s *Store) mutateDeviceSeatRevocation(ctx context.Context, licenseID, seatID string, revoke bool) (*DeviceSeatChange, error) {
+	var out *DeviceSeatChange
+	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		now, licenseValidUntil, err := deviceSeatClockIn(ctx, tx, licenseID)
+		if err != nil {
+			return err
+		}
+		seat, err := findDeviceSeatIn(ctx, tx, licenseID, seatID)
+		if err != nil {
+			return err
+		}
+		before := *seat
+		already := seat.RevokedAt != nil
+		if (revoke && already) || (!revoke && !already) {
+			out = &DeviceSeatChange{
+				Before:            &before,
+				After:             seat,
+				Now:               now,
+				LicenseValidUntil: licenseValidUntil,
+			}
+			return nil
+		}
+
+		var after model.DeviceSeat
+		if revoke {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET revoked_at = ?, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`, now, now, seatID, licenseID).Scan(ctx, &after)
+		} else {
+			err = tx.NewRaw(`
+				UPDATE device_seats
+				   SET revoked_at = NULL, updated_at = ?
+				 WHERE id = ? AND license_id = ?
+				RETURNING *`, now, seatID, licenseID).Scan(ctx, &after)
+		}
+		if err != nil {
+			return err
+		}
+		out = &DeviceSeatChange{
+			Before:            &before,
+			After:             &after,
+			Now:               now,
+			LicenseValidUntil: licenseValidUntil,
+			Changed:           true,
+		}
+		return nil
+	})
+	return out, err
+}
+
+func deviceSeatClockIn(ctx context.Context, db bun.IDB, licenseID string) (time.Time, *time.Time, error) {
+	var row struct {
+		Now        time.Time  `bun:"now"`
+		ValidUntil *time.Time `bun:"valid_until"`
+	}
+	err := db.NewRaw(`SELECT now() AS now, valid_until FROM licenses WHERE id = ?`, licenseID).Scan(ctx, &row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil, ErrLicenseNotFound
+	}
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	return row.Now, row.ValidUntil, nil
+}
+
+// findDeviceSeatIn locks one seat row for an admin mutation. A seat belonging
+// to another licence is reported as absent rather than leaked.
 func findDeviceSeatIn(ctx context.Context, tx bun.Tx, licenseID, seatID string) (*model.DeviceSeat, error) {
 	seat := new(model.DeviceSeat)
 	err := tx.NewSelect().Model(seat).
 		Where("id = ? AND license_id = ?", seatID, licenseID).
 		For("UPDATE").
 		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrDeviceSeatNotFound
+	}
 	return seat, err
 }

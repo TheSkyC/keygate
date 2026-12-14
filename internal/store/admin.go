@@ -932,6 +932,8 @@ func (s *Store) ProductOfAudited(ctx context.Context, entity, entityID string) s
 		}[entity] + " WHERE id = ?"
 	case "seat":
 		q = "SELECT l.product_id FROM seats x JOIN licenses l ON l.id = x.license_id WHERE x.id = ?"
+	case "device_seat":
+		q = "SELECT l.product_id FROM device_seats x JOIN licenses l ON l.id = x.license_id WHERE x.id = ?"
 	case "activation":
 		q = "SELECT l.product_id FROM activations x JOIN licenses l ON l.id = x.license_id WHERE x.id = ?"
 	case "entitlement":

@@ -1181,6 +1181,11 @@ func main() {
 		licWrite.GET("/licenses/:id/seats/:seat_id/key", adminH.RevealMemberKey)
 		licWrite.POST("/licenses/:id/seats/:seat_id/rotate-key", adminH.RotateMemberKey)
 		licWrite.DELETE("/licenses/:id/seats/:seat_id", adminH.RemoveLicenseSeat)
+		licWrite.GET("/licenses/:id/device-seats", adminH.ListDeviceSeats)
+		licWrite.PATCH("/licenses/:id/device-seats/:seat_id", adminH.SetDeviceSeatValidUntil)
+		licWrite.POST("/licenses/:id/device-seats/:seat_id/extend", adminH.ExtendDeviceSeat)
+		licWrite.POST("/licenses/:id/device-seats/:seat_id/revoke", adminH.RevokeDeviceSeat)
+		licWrite.POST("/licenses/:id/device-seats/:seat_id/restore", adminH.RestoreDeviceSeat)
 
 		licWrite.GET("/licenses/:id/addons", adminH.ListLicenseAddons)
 		licWrite.POST("/licenses/:id/addons", adminH.AddLicenseAddon)
