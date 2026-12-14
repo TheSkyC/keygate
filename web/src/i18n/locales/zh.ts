@@ -204,6 +204,18 @@ const zh = {
   "plans.trialFallbackLoadFailed": "无法加载这个产品的方案。已保存的选择会保留；重新打开对话框即可修改。",
   "plans.trialFallbackLoadFailedNew": "无法加载这个产品的方案，请稍后再试。",
   "plans.graceDays": "宽限天数",
+  "plans.activationTermScope": "计时范围",
+  "plans.activationTermScopeLicense": "整张许可证",
+  "plans.activationTermScopeDevice": "按设备席位",
+  "plans.activationTermScopeHint":
+    "整张许可证：任一设备首次激活后统一开始倒计时。按设备席位：每台设备首次激活时独立计时；已到期或撤销的席位仍计入消耗。",
+  "plans.deviceSeatTerm": "单设备席位期限",
+  "plans.deviceSeatLimit": "设备席位上限",
+  "plans.deviceSeatScopeBadge": "设备席位计时",
+  "plans.activationTermDeviceHint":
+    "仅永久套餐可设置。每台设备首次成功激活后开始自己的期限，同一设备后续激活不会重置。最大激活数表示设备席位总数；已生成的卡会保留发卡时冻结的范围和期限。",
+  "plans.activationTermDeviceConfigInvalid": "按设备席位计时需要大于 0 的激活期限和最大激活数。",
+  "plans.graceDeviceHint": "设备席位到期后会使用这里的宽限天数。要严格按时到期，请设为 0。",
   "plans.graceIgnoredForActivationTerm": "设置了首次激活起算期限的许可证会在精确截止时间失效，不使用这里的宽限天数。",
   "plans.activationTermDays": "首次激活起算期限",
   "plans.activationTermDaysHint":

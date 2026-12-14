@@ -210,6 +210,20 @@ const en = {
   "plans.trialFallbackNoneAvailable":
     "No plan of this product can be chosen yet. Save this plan, create a free plan (no price, not a trial, not sold per seat), then edit this plan to choose it.",
   "plans.graceDays": "Grace Days",
+  "plans.activationTermScope": "Activation term scope",
+  "plans.activationTermScopeLicense": "Whole license",
+  "plans.activationTermScopeDevice": "Per device seat",
+  "plans.activationTermScopeHint":
+    "Whole license starts one countdown when any device first activates. Per device seat gives every device its own countdown; expired or revoked seats stay consumed.",
+  "plans.deviceSeatTerm": "Term per device seat",
+  "plans.deviceSeatLimit": "Device seats",
+  "plans.deviceSeatScopeBadge": "Device seats",
+  "plans.activationTermDeviceHint":
+    "Perpetual plans only. Each device starts its own term on its first successful activation; later activations of the same device keep the original deadline. Max activations is the total device seats, and issued licenses keep their frozen scope and term.",
+  "plans.activationTermDeviceConfigInvalid":
+    "Device-seat timing needs an activation term above 0 and max activations above 0.",
+  "plans.graceDeviceHint":
+    "Device seats use this grace period after their own deadline. Set 0 to stop at the exact deadline.",
   "plans.graceIgnoredForActivationTerm":
     "Licences with a positive activation term expire exactly at their deadline and do not use this grace period.",
   "plans.activationTermDays": "Term from first activation",

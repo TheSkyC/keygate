@@ -261,7 +261,12 @@ export default function PlansPage() {
                           {p.product?.name || p.product_id}
                         </DataTableCell>
                         <DataTableCell>
-                          <Badge variant="secondary">{p.license_type}</Badge>
+                          <div className="flex flex-wrap gap-1">
+                            <Badge variant="secondary">{p.license_type}</Badge>
+                            {p.activation_term_scope === "device" && (
+                              <Badge variant="outline">{t("plans.deviceSeatScopeBadge")}</Badge>
+                            )}
+                          </div>
                         </DataTableCell>
                         <DataTableCell>
                           {supportsActivations ? (
@@ -444,6 +449,7 @@ function PlanDialog({
     name: plan?.name || "",
     slug: plan?.slug || "",
     license_type: plan?.license_type || "subscription",
+    activation_term_scope: plan?.activation_term_scope || "license",
     // An existing plan keeps its stored interval; the server omits an
     // empty one from JSON, so "undefined" here means "none", not
     // "unset". Only a brand-new plan defaults to monthly.
@@ -500,6 +506,7 @@ function PlanDialog({
       billing_interval: v === "perpetual" ? "" : f.billing_interval,
       activation_term_minutes: v === "perpetual" ? f.activation_term_minutes : 0,
       activation_term_value: v === "perpetual" ? f.activation_term_value : 0,
+      activation_term_scope: v === "perpetual" ? f.activation_term_scope : "license",
     }))
   }
   // Only subscriptions are sold per seat; the option goes away, and off,
@@ -555,12 +562,17 @@ function PlanDialog({
     activations: productType === "desktop" || productType === "hybrid",
     seats: productType === "saas" || productType === "hybrid",
   }
+  const isDeviceScope = isPerpetual && supports.activations && form.activation_term_scope === "device"
 
   // When the product type doesn't expose a capability, force the
   // corresponding numeric field to 0 on submit (avoids sending
   // max_activations=3 for a saas product just because the form
   // pre-filled it before the product was selected).
   const handleSubmit = () => {
+    if (isDeviceScope && (form.activation_term_minutes <= 0 || form.max_activations <= 0)) {
+      showToast(t("plans.activationTermDeviceConfigInvalid"), "error")
+      return
+    }
     // The range a plan sold per seat is bought in, checked here so the
     // error is in the admin's language (the server checks it too).
     if (
@@ -578,6 +590,7 @@ function PlanDialog({
       payload.license_model = "standard"
       payload.floating_timeout = 0
       payload.token_ttl_days = 0
+      payload.activation_term_scope = "license"
     }
     if (!supports.seats) {
       payload.max_seats = 0
@@ -609,6 +622,7 @@ function PlanDialog({
     }
     if (!isPerpetual) {
       payload.activation_term_minutes = 0
+      payload.activation_term_scope = "license"
     }
     onSubmit(payload)
   }
@@ -749,15 +763,17 @@ function PlanDialog({
               {supports.activations && (
                 <div className="space-y-2">
                   <Label>
-                    {perSeat
-                      ? form.license_model === "floating"
-                        ? t("plans.sessionsPerSeat")
-                        : t("plans.devicesPerSeat")
-                      : t("plans.maxActivations")}
+                    {isDeviceScope
+                      ? t("plans.deviceSeatLimit")
+                      : perSeat
+                        ? form.license_model === "floating"
+                          ? t("plans.sessionsPerSeat")
+                          : t("plans.devicesPerSeat")
+                        : t("plans.maxActivations")}
                   </Label>
                   <Input
                     type="number"
-                    min={plan ? 0 : 1}
+                    min={isDeviceScope ? 1 : plan ? 0 : 1}
                     max={10000}
                     value={form.max_activations}
                     onChange={(e) => set("max_activations", Number(e.target.value))}
@@ -835,15 +851,33 @@ function PlanDialog({
                   value={form.grace_days}
                   onChange={(e) => set("grace_days", Number(e.target.value))}
                 />
-                {isPerpetual && form.activation_term_minutes > 0 && (
+                {isDeviceScope && form.activation_term_minutes > 0 && (
+                  <p className="text-xs text-muted-foreground">{t("plans.graceDeviceHint")}</p>
+                )}
+                {!isDeviceScope && isPerpetual && form.activation_term_minutes > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-400">
                     {t("plans.graceIgnoredForActivationTerm")}
                   </p>
                 )}
               </div>
+              {isPerpetual && supports.activations && (
+                <div className="space-y-2 sm:col-span-2">
+                  <Label>{t("plans.activationTermScope")}</Label>
+                  <Select value={form.activation_term_scope} onValueChange={(v) => set("activation_term_scope", v)}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="license">{t("plans.activationTermScopeLicense")}</SelectItem>
+                      <SelectItem value="device">{t("plans.activationTermScopeDevice")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t("plans.activationTermScopeHint")}</p>
+                </div>
+              )}
               {isPerpetual && (
                 <div className="space-y-2">
-                  <Label>{t("plans.activationTermDays")}</Label>
+                  <Label>{isDeviceScope ? t("plans.deviceSeatTerm") : t("plans.activationTermDays")}</Label>
                   <div className="flex gap-2">
                     <Input
                       type="number"
@@ -866,7 +900,9 @@ function PlanDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                  <p className="text-xs text-muted-foreground">{t("plans.activationTermDaysHint")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isDeviceScope ? t("plans.activationTermDeviceHint") : t("plans.activationTermDaysHint")}
+                  </p>
                 </div>
               )}
               {isTrial && (

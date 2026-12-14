@@ -218,6 +218,20 @@ const pl = {
   "plans.trialFallbackNoneAvailable":
     "Nie ma jeszcze planu tego produktu do wyboru. Zapisz ten plan, utwórz bezpłatny plan (bez ceny, nie próbny, niesprzedawany za miejsce), a potem edytuj ten plan, aby go wybrać.",
   "plans.graceDays": "Dni karencji",
+  "plans.activationTermScope": "Zakres terminu aktywacji",
+  "plans.activationTermScopeLicense": "Cała licencja",
+  "plans.activationTermScopeDevice": "Na miejsce urządzenia",
+  "plans.activationTermScopeHint":
+    "Cała licencja rozpoczyna jedno odliczanie przy pierwszej aktywacji dowolnego urządzenia. Na miejsce urządzenia każde urządzenie ma własne odliczanie; wygasłe lub unieważnione miejsca nadal liczą się do limitu.",
+  "plans.deviceSeatTerm": "Termin na miejsce urządzenia",
+  "plans.deviceSeatLimit": "Miejsca urządzeń",
+  "plans.deviceSeatScopeBadge": "Miejsca urządzeń",
+  "plans.activationTermDeviceHint":
+    "Tylko plany wieczyste. Każde urządzenie rozpoczyna własny termin przy pierwszej udanej aktywacji; kolejne aktywacje tego samego urządzenia zachowują pierwotny termin. Maksymalna liczba aktywacji oznacza łączną liczbę miejsc urządzeń, a wydane licencje zachowują zamrożony zakres i termin.",
+  "plans.activationTermDeviceConfigInvalid":
+    "Termin na miejsce urządzenia wymaga terminu aktywacji większego od 0 i maksymalnej liczby aktywacji większej od 0.",
+  "plans.graceDeviceHint":
+    "Miejsca urządzeń korzystają z tego okresu karencji po własnym terminie. Ustaw 0, aby zakończyć dokładnie w terminie.",
   "plans.graceIgnoredForActivationTerm":
     "Licencje z dodatnim terminem aktywacji wygasają dokładnie w terminie i nie korzystają z tego okresu karencji.",
   "plans.activationTermDays": "Termin od pierwszego aktywowania",
