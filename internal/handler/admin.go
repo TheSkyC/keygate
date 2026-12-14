@@ -1699,12 +1699,13 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		activationTermDays = *req.ActivationTermDays
 	}
 	if licenseType != "perpetual" {
-		if req.ActivationTermDays != nil && *req.ActivationTermDays != 0 {
+		// A type change clears hidden term fields even when the client sends
+		// the value it held before the change. A request that keeps the plan
+		// non-perpetual and tries to set a term is still rejected.
+		if licenseType == stored.LicenseType && req.ActivationTermDays != nil && *req.ActivationTermDays != 0 {
 			response.BadRequest(c, "activation_term_days is only available on perpetual plans")
 			return
 		}
-		// Retiring the perpetual type clears the field with it, just
-		// as the interval and maintenance terms are cleared.
 		activationTermDays = 0
 	}
 	if req.ActivationTermDays != nil || licenseType != stored.LicenseType {

@@ -463,7 +463,12 @@ function PlanDialog({
     !!form.stripe_price_id.trim() ||
     (isPerpetual && (form.updates_days > 0 || form.renewal_days > 0 || !!form.stripe_renewal_price_id.trim()))
   const setLicenseType = (v: string) => {
-    setForm((f) => ({ ...f, license_type: v, billing_interval: v === "perpetual" ? "" : f.billing_interval }))
+    setForm((f) => ({
+      ...f,
+      license_type: v,
+      billing_interval: v === "perpetual" ? "" : f.billing_interval,
+      activation_term_days: v === "perpetual" ? f.activation_term_days : 0,
+    }))
   }
   // Only subscriptions are sold per seat; the option goes away, and off,
   // for any other type.

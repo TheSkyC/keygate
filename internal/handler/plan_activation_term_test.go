@@ -59,9 +59,10 @@ func TestPlanActivationTerm(t *testing.T) {
 		t.Fatalf("subscription with activation term = %d %v, want 400", code, out)
 	}
 
-	// Retiring the perpetual type clears the term. The plan has no
+	// Retiring the perpetual type clears the term, including a stale term
+	// sent by a client that had not yet hidden the field. The plan has no
 	// licences, so the existing type-change guard permits it.
-	if code, out := update(id, `{"license_type":"subscription"}`); code != http.StatusOK ||
+	if code, out := update(id, `{"license_type":"subscription","activation_term_days":7}`); code != http.StatusOK ||
 		data(out)["activation_term_days"] != float64(0) {
 		t.Fatalf("change to subscription = %d %v, want activation term cleared", code, out)
 	}
