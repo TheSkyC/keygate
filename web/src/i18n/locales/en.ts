@@ -177,6 +177,9 @@ const en = {
   "plans.trialFallbackNoneAvailable":
     "No plan of this product can be chosen yet. Save this plan, create a free plan (no price, not a trial, not sold per seat), then edit this plan to choose it.",
   "plans.graceDays": "Grace Days",
+  "plans.activationTermDays": "Days from first activation",
+  "plans.activationTermDaysHint":
+    "Perpetual plans only. A positive value sets expiry to N × 24 hours from the first successful activation; later activations never reset it. 0 disables activation-based expiry. Existing licences keep the term frozen when they were issued.",
   "plans.trialFallbackTargetInUse":
     "This plan is the trial fallback of: {plans}. While it is, it must stay free and cannot become a trial or be deleted; choose another fallback there first.",
   "plans.trialFallbackLoadFailed":

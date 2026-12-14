@@ -825,6 +825,10 @@ export interface Plan {
   // ends, instead of expiring. Absent = the trial expires.
   trial_fallback_plan_id?: string
   grace_days: number
+  // Perpetual plans only: a positive value starts a finite term on the
+  // licence's first successful activation. 0 disables activation-based
+  // expiry. Issued licences keep the term they were created with.
+  activation_term_days: number
   stripe_price_id?: string
   // Maintenance period (perpetual plans): days of updates a purchase
   // includes (0 = for life) and the one-time renewal sold in the portal.
@@ -864,6 +868,8 @@ export interface License {
   // update a payment method for.
   stripe_subscription_id?: string
   status: string
+  activation_term_days: number
+  activated_at?: string
   valid_from: string
   valid_until?: string
   // End of a perpetual license's update period; absent = no separate limit.

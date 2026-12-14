@@ -432,6 +432,7 @@ function PlanDialog({
     max_seats: plan?.max_seats ?? 1,
     trial_days: plan?.trial_days ?? 0,
     grace_days: plan?.grace_days ?? 7,
+    activation_term_days: plan?.activation_term_days ?? 0,
     license_model: plan?.license_model || "standard",
     floating_timeout: plan?.floating_timeout ?? 30,
     token_ttl_days: plan?.token_ttl_days ?? 0,
@@ -793,6 +794,19 @@ function PlanDialog({
                   onChange={(e) => set("grace_days", Number(e.target.value))}
                 />
               </div>
+              {isPerpetual && (
+                <div className="space-y-2">
+                  <Label>{t("plans.activationTermDays")}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={3650}
+                    value={form.activation_term_days}
+                    onChange={(e) => set("activation_term_days", Number(e.target.value))}
+                  />
+                  <p className="text-xs text-muted-foreground">{t("plans.activationTermDaysHint")}</p>
+                </div>
+              )}
               {isTrial && (
                 <div className="space-y-2 sm:col-span-2">
                   <Label>{t("plans.trialFallback")}</Label>
