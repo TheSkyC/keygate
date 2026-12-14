@@ -165,7 +165,7 @@ export default function LoginPage() {
                 type="button"
                 role="tab"
                 aria-selected={loginMode === "password"}
-                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
                   loginMode === "password" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"
                 }`}
                 onClick={() => {
@@ -173,14 +173,14 @@ export default function LoginPage() {
                   setPasswordError("")
                 }}
               >
-                <LockKeyhole className="mr-1.5 inline h-4 w-4" />
+                <LockKeyhole className="h-4 w-4" />
                 {t("login.passwordLogin")}
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={loginMode === "code"}
-                className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
                   loginMode === "code" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"
                 }`}
                 onClick={() => {
@@ -188,7 +188,7 @@ export default function LoginPage() {
                   setOtpError("")
                 }}
               >
-                <Mail className="mr-1.5 inline h-4 w-4" />
+                <Mail className="h-4 w-4" />
                 {t("login.codeLogin")}
               </button>
             </div>
@@ -224,7 +224,7 @@ export default function LoginPage() {
               </div>
               {passwordError && <p className="text-sm text-destructive">{passwordError}</p>}
               <Button type="submit" className="w-full" disabled={passwordLoading}>
-                <LockKeyhole className="mr-2 h-4 w-4" />
+                <LockKeyhole className="h-4 w-4" />
                 {passwordLoading ? t("login.signingIn") : t("login.signIn")}
               </Button>
               <p className="text-xs text-muted-foreground text-center">{t("login.needPassword")}</p>
@@ -247,7 +247,7 @@ export default function LoginPage() {
               </div>
               {otpError && <p className="text-sm text-destructive">{otpError}</p>}
               <Button type="submit" className="w-full" disabled={otpLoading}>
-                <Mail className="h-4 w-4 mr-2" />
+                <Mail className="h-4 w-4" />
                 {otpLoading ? t("login.sendingCode") : t("login.sendCode")}
               </Button>
             </form>

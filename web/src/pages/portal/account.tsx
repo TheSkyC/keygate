@@ -256,7 +256,7 @@ export default function PortalAccountPage() {
             </div>
             <p className="text-xs text-muted-foreground">{t("portal.passwordHint")}</p>
             <Button type="submit" disabled={passwordMut.isPending}>
-              <LockKeyhole className="mr-2 h-4 w-4" />
+              <LockKeyhole className="h-4 w-4" />
               {passwordMut.isPending
                 ? t("common.loading")
                 : user?.password_set
