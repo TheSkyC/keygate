@@ -3445,8 +3445,11 @@ paths:
         product can only create licenses for that product (`403
         PRODUCT_SCOPE_MISMATCH`).
 
-        The license gets a new key, status `trialing` on a trial plan and
-        `active` otherwise. Without `valid_until`, a trial plan sets now
+        The license gets a new key by default, status `trialing` on a trial
+        plan and `active` otherwise. `key_mode: exact` uses the normalized
+        `key_value` instead, and `key_mode: template` expands `key_template`
+        once. Custom keys are uppercased, trimmed, and limited to letters,
+        digits, `-`, and `_` (1–128 characters). Without `valid_until`, a trial plan sets now
         plus `trial_days`. A perpetual plan with a positive
         `activation_term_minutes` issues an unexpired license whose deadline
         starts on its first successful activation; other plans issue a
@@ -3493,6 +3496,23 @@ paths:
                     Seats, on a plan sold per seat: between the plan's
                     `min_quantity` and `max_quantity`, its `min_quantity` when
                     left out. A plan not sold per seat takes only 1.
+                key_mode:
+                  type: string
+                  enum: [random, exact, template]
+                  default: random
+                  description: |
+                    `random` keeps the product-prefix behavior. `exact` creates
+                    one administrator-supplied key. `template` expands the
+                    supported `{random}`, `{seq}`, `{batch}`, and `{date}`
+                    placeholders once.
+                key_value:
+                  type: string
+                  maxLength: 128
+                  description: Required for `key_mode: exact`; otherwise omitted.
+                key_template:
+                  type: string
+                  maxLength: 128
+                  description: Required for `key_mode: template`; otherwise omitted.
             example:
               product_id: 6f1c2e8a-1b2c-4d5e-8f90-1a2b3c4d5e6f
               plan_id: 0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
@@ -3518,8 +3538,8 @@ paths:
             - `BAD_REQUEST`: missing fields, invalid email, an external id
               over 256 characters, `valid_until` not RFC 3339 or not in
               the future, a fixed `valid_until` on a plan whose term
-              starts at first activation, `quantity` below 1 or above
-              10000
+              starts at first activation, invalid custom key fields,
+              `quantity` below 1 or above 10000
             - `PLAN_PRODUCT_MISMATCH`: the plan belongs to another product
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401":
@@ -3538,6 +3558,7 @@ paths:
             - `QUANTITY_OUT_OF_RANGE` (`details.min`, `details.max`): the
               plan sells another number of seats
             - `NOT_PER_SEAT`: `quantity` above 1 on a plan not sold per seat
+            - `LICENSE_KEY_CONFLICT`: the administrator-supplied key already exists
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
           $ref: "#/components/responses/RateLimited"
