@@ -431,6 +431,57 @@ func TestRotateLicenseKey(t *testing.T) {
 	}
 }
 
+func TestChangeLicenseKey(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, _, lic := perSeatLicense(t, s, ctx, 5, false)
+	alice := acceptedMember(t, s, ctx, lic, "alice")
+	aliceKey := memberKey(t, s, ctx, alice)
+	if err := activateFor(s, ctx, lic, "", lic.LicenseKey, "owner-pc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := activateFor(s, ctx, lic, alice.ID, aliceKey, "alice-pc"); err != nil {
+		t.Fatal(err)
+	}
+
+	key, removed, changed, err := s.ChangeLicenseKey(ctx, lic.ID, " free_custom ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "FREE_CUSTOM" || !changed {
+		t.Fatalf("ChangeLicenseKey = %q, changed=%v", key, changed)
+	}
+	if len(removed) != 1 || removed[0].Identifier != "owner-pc" {
+		t.Fatalf("change removed %v, want owner-pc only", removed)
+	}
+	if _, err := s.FindLicenseByKey(ctx, lic.LicenseKey); err == nil {
+		t.Fatal("the old key still opens the licence")
+	}
+	found, err := s.FindLicenseByKey(ctx, "free_custom")
+	if err != nil || found.ID != lic.ID {
+		t.Fatalf("custom key: %v", err)
+	}
+	reread, _ := s.FindLicenseByID(ctx, lic.ID)
+	if got := s.DecryptLicenseKey(reread); got != "FREE_CUSTOM" {
+		t.Fatalf("stored key reads %q, want FREE_CUSTOM", got)
+	}
+	if _, err := s.FindLicenseByKey(ctx, aliceKey); err != nil {
+		t.Fatalf("alice's key stopped working: %v", err)
+	}
+	if _, ok := deviceSeat(t, s, ctx, lic, "alice-pc"); !ok {
+		t.Fatal("alice's device went with the owner's key")
+	}
+
+	_, removed, changed, err = s.ChangeLicenseKey(ctx, lic.ID, "FREE_CUSTOM")
+	if err != nil || changed || len(removed) != 0 {
+		t.Fatalf("repeating the same key = changed %v, removed %v, err %v", changed, removed, err)
+	}
+	if err := activateFor(s, ctx, lic, "", "FREE_CUSTOM", "owner-new"); err != nil {
+		t.Fatalf("activate with the custom key: %v", err)
+	}
+}
+
 // A member removed while their activations race the removal is left
 // with no device: each activation lands before the removal, which takes
 // it away, or after, which refuses it.

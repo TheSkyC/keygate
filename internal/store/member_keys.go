@@ -338,6 +338,58 @@ func (s *Store) RotateLicenseKey(ctx context.Context, licenseID string) (string,
 	return key, removed, tx.Commit()
 }
 
+// ChangeLicenseKey replaces a license's key with an administrator-supplied
+// value. Repeating the same value is a no-op and preserves its devices. A real
+// change removes the license's own devices and floating sessions, but leaves
+// team members' keys and devices untouched.
+func (s *Store) ChangeLicenseKey(ctx context.Context, licenseID, rawKey string) (key string, removed []*model.Activation, changed bool, err error) {
+	key, err = license.NormalizeCustomKey(rawKey)
+	if err != nil {
+		return "", nil, false, err
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var currentHash string
+	if err := tx.NewRaw("SELECT key_hash FROM licenses WHERE id = ? FOR UPDATE", licenseID).
+		Scan(ctx, &currentHash); err != nil {
+		return "", nil, false, err
+	}
+	nextHash := license.HashKey(key)
+	if currentHash == nextHash {
+		return key, nil, false, tx.Commit()
+	}
+
+	var ct []byte
+	if s.LicenseKeyAEAD != nil {
+		if ct, err = s.LicenseKeyAEAD.Encrypt([]byte(key), []byte(licenseID)); err != nil {
+			return "", nil, false, fmt.Errorf("encrypt license key: %w", err)
+		}
+	}
+	if _, err := tx.NewUpdate().Model((*model.License)(nil)).
+		Set("license_key = ?", key).
+		Set("key_hash = ?", nextHash).
+		Set("license_key_encrypted = ?", ct).
+		Set("updated_at = now()").
+		Where("id = ?", licenseID).
+		Exec(ctx); err != nil {
+		return "", nil, false, err
+	}
+	if err := tx.NewRaw("DELETE FROM activations WHERE license_id = ? AND seat_id IS NULL RETURNING *",
+		licenseID).Scan(ctx, &removed); err != nil {
+		return "", nil, false, err
+	}
+	if _, err := tx.NewRaw("DELETE FROM floating_sessions WHERE license_id = ? AND seat_id IS NULL",
+		licenseID).Exec(ctx); err != nil {
+		return "", nil, false, err
+	}
+	return key, removed, true, tx.Commit()
+}
+
 // RotateMemberKey gives a member a new key of their own, as
 // RotateLicenseKey does the licence's: the old one stops working at
 // once, and the devices it activated and the floating sessions it took
