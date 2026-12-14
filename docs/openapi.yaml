@@ -3563,6 +3563,142 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /admin/licenses/batch:
+    post:
+      tags: [Admin Licenses]
+      summary: Create a batch of licenses
+      description: |
+        Requires the `admin` or `licenses:write` scope. A key bound to a
+        product can create licenses only for that product.
+
+        Creates up to 500 licenses in one transaction. Any conflict or write
+        failure rolls the whole batch back. Batch creation does not send email.
+        Random email addresses use `email_domain`; the first version supports
+        only `email_mode: random`.
+
+        `key_mode: random` keeps the product-prefix behavior. `exact` requires
+        `key_value` and `count: 1`. `template` requires `key_template` and
+        supports `{random}`, `{seq}`, `{batch}`, and `{date}`. A batch response
+        includes every plaintext key once and is sent with
+        `Cache-Control: no-store`.
+
+        An optional `Idempotency-Key` is stored as a hash. Replaying the same
+        key and body returns the same batch from the encrypted license rows;
+        reusing it with a different body returns
+        `409 IDEMPOTENCY_KEY_CONFLICT`.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, plan_id, count, email_domain]
+              properties:
+                product_id: { type: string, format: uuid }
+                plan_id: { type: string, format: uuid }
+                count: { type: integer, minimum: 1, maximum: 500 }
+                key_mode:
+                  type: string
+                  enum: [random, exact, template]
+                  default: random
+                key_value:
+                  type: string
+                  maxLength: 128
+                  description: Required for exact mode; count must be 1.
+                key_template:
+                  type: string
+                  maxLength: 128
+                  description: Required for template mode.
+                email_mode:
+                  type: string
+                  enum: [random]
+                  default: random
+                email_domain:
+                  type: string
+                  description: Domain used for generated `kg-*` addresses.
+                notes: { type: string }
+                external_customer_id: { type: string, maxLength: 256 }
+                external_workspace_id: { type: string, maxLength: 256 }
+                valid_until:
+                  type: string
+                  format: date-time
+                  description: RFC 3339, in the future; activation-term plans require it to be omitted.
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                  description: Seats on each generated license.
+                send_email:
+                  type: boolean
+                  enum: [false]
+                  default: false
+            example:
+              product_id: 6f1c2e8a-1b2c-4d5e-8f90-1a2b3c4d5e6f
+              plan_id: 0a9b8c7d-6e5f-4a3b-2c1d-0e9f8a7b6c5d
+              count: 100
+              key_mode: template
+              key_template: FREE-{batch}-{seq}
+              email_mode: random
+              email_domain: hyw2.com
+              notes: "渠道：淘宝"
+              send_email: false
+      responses:
+        "201":
+          description: The complete batch; every key is returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      batch_id: { type: string }
+                      requested_count: { type: integer }
+                      created_count: { type: integer }
+                      licenses:
+                        type: array
+                        items:
+                          allOf:
+                            - $ref: "#/components/schemas/License"
+                            - type: object
+                              properties:
+                                license_key: { type: string }
+        "400":
+          description: |
+            `BAD_REQUEST`: invalid count, custom-key fields, email domain,
+            `valid_until`, or a request to send email.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`NOT_FOUND`: plan or product not found"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: |
+            - `DUPLICATE_KEY_IN_BATCH`: the template produced the same key twice
+            - `LICENSE_KEY_CONFLICT`: a generated key already exists
+            - `IDEMPOTENCY_KEY_CONFLICT`: the key was reused with a different body
+            - `PLAN_CHANGED`, `FEED_NOT_GATED`, or `QUANTITY_OUT_OF_RANGE`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413":
+          description: "`BODY_TOO_LARGE`: request exceeds 256 KiB"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /admin/licenses/export:
     get:
       tags: [Admin Licenses]
@@ -3716,6 +3852,64 @@ paths:
         "503":
           description: "`LICENSE_KEY_UNAVAILABLE`: the stored key could not be decrypted"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+    put:
+      tags: [Admin Licenses]
+      summary: Set a custom license key
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only for
+        its product's licenses. Replaces the license's key with a normalized
+        administrator-supplied value (uppercase, 1–128 letters, digits, `-`,
+        or `_`). The old key stops immediately and removes this license's own
+        devices and floating sessions; member keys and devices stay.
+
+        Repeating the current value is a successful no-op. The response carries
+        the key with `Cache-Control: no-store`; the audit records `key_changed`
+        and the number of devices removed, never the key.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [license_key]
+              properties:
+                license_key: { type: string, maxLength: 128 }
+      responses:
+        "200":
+          description: The normalized key and whether the row changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      license_key: { type: string }
+                      devices_removed: { type: integer }
+                      changed: { type: boolean }
+        "400":
+          description: "`BAD_REQUEST`: missing or invalid `license_key`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: "`LICENSE_KEY_CONFLICT`: the key already belongs to another license"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /admin/licenses/{id}/rotate-key:
     post:
