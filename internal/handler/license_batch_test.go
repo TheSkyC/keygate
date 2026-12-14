@@ -105,8 +105,8 @@ func TestCreateLicenseBatch(t *testing.T) {
 		t.Fatalf("replayed batch returned %d licenses, want 3", got)
 	}
 	code, conflict := createIdempotent(strings.Replace(idempotentBody, `"count":3`, `"count":2`, 1), "batch-idem-"+f.suffix)
-	if code != http.StatusConflict || errCode(conflict) != "IDEMPOTENCY_KEY_CONFLICT" {
-		t.Fatalf("idempotency body conflict = %d %v, want 409 IDEMPOTENCY_KEY_CONFLICT", code, conflict)
+	if code != http.StatusUnprocessableEntity || errCode(conflict) != "IDEMPOTENCY_KEY_CONFLICT" {
+		t.Fatalf("idempotency body conflict = %d %v, want 422 IDEMPOTENCY_KEY_CONFLICT", code, conflict)
 	}
 
 	exact := fmt.Sprintf(

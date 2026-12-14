@@ -79,7 +79,7 @@ func (h *AdminHandler) CreateLicenseBatch(c *gin.Context) {
 		switch {
 		case findErr == nil:
 			if existing.IdempotencyRequestHash != requestHash {
-				response.Conflict(c, "IDEMPOTENCY_KEY_CONFLICT",
+				response.ErrWithDetails(c, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_CONFLICT",
 					"Idempotency-Key reused with a different request body", nil)
 				return
 			}
@@ -301,7 +301,7 @@ func (h *AdminHandler) CreateLicenseBatch(c *gin.Context) {
 				existing, findErr := h.Store.FindLicenseBatchByIdempotencyHash(c, idempotencyKeyHash)
 				if findErr == nil {
 					if existing.IdempotencyRequestHash != requestHash {
-						response.Conflict(c, "IDEMPOTENCY_KEY_CONFLICT",
+						response.ErrWithDetails(c, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_CONFLICT",
 							"Idempotency-Key reused with a different request body", nil)
 						return
 					}

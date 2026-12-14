@@ -3585,7 +3585,7 @@ paths:
         An optional `Idempotency-Key` is stored as a hash. Replaying the same
         key and body returns the same batch from the encrypted license rows;
         reusing it with a different body returns
-        `409 IDEMPOTENCY_KEY_CONFLICT`.
+        `422 IDEMPOTENCY_KEY_CONFLICT`.
       x-required-scopes: [admin, "licenses:write"]
       security:
         - BearerAuth: []
@@ -3690,9 +3690,10 @@ paths:
           description: |
             - `DUPLICATE_KEY_IN_BATCH`: the template produced the same key twice
             - `LICENSE_KEY_CONFLICT`: a generated key already exists
-            - `IDEMPOTENCY_KEY_CONFLICT`: the key was reused with a different body
             - `PLAN_CHANGED`, `FEED_NOT_GATED`, or `QUANTITY_OUT_OF_RANGE`
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          $ref: "#/components/responses/IdempotencyConflict"
         "413":
           description: "`BODY_TOO_LARGE`: request exceeds 256 KiB"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
