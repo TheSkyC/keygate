@@ -69,5 +69,12 @@ export function statusColor(status: string): string {
 // payload: it is fetched per reveal and audited.
 export function maskKey(hint?: string, prefix?: string): string {
   if (!hint) return "••••"
-  return prefix ? `${prefix}-••••-${hint}` : `••••-${hint}`
+  if (prefix) return `${prefix}-••••-${hint}`
+
+  // Custom keys have no generated prefix, and short keys arrive whole as
+  // the hint. Keep one edge character visible instead of printing the
+  // entire custom key after a mask.
+  const chars = Array.from(hint)
+  if (chars.length < 4) return chars.length === 1 ? "•" : `${chars[0]}${"•".repeat(chars.length - 1)}`
+  return `${chars[0]}••${chars[chars.length - 1]}`
 }
