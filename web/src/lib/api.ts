@@ -42,10 +42,12 @@ function refreshSession(): Promise<RefreshOutcome> {
 async function request<T>(path: string, opts?: RequestInit, retried = false): Promise<T> {
   let res: Response
   try {
+    const headers = new Headers(opts?.headers)
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json")
     res = await fetch(BASE + path, {
       credentials: "include",
-      headers: { "Content-Type": "application/json", ...opts?.headers },
       ...opts,
+      headers,
     })
   } catch (e) {
     // Network-level failure (server down, DNS, CORS). fetch() throws
@@ -144,8 +146,8 @@ async function downloadFile(path: string, filename: string): Promise<void> {
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-function post<T>(path: string, body?: unknown) {
-  return request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined })
+function post<T>(path: string, body?: unknown, headers?: HeadersInit) {
+  return request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined, headers })
 }
 function put<T>(path: string, body?: unknown) {
   return request<T>(path, { method: "PUT", body: body ? JSON.stringify(body) : undefined })
@@ -469,6 +471,10 @@ export const admin = {
   revealLicenseKey: (id: string) => get<{ license_key: string }>(`/admin/licenses/${id}/key`),
   rotateLicenseKey: (id: string) =>
     post<{ license_key: string; devices_removed: number }>(`/admin/licenses/${id}/rotate-key`, {}),
+  setLicenseKey: (id: string, licenseKey: string) =>
+    put<{ license_key: string; devices_removed: number; changed: boolean }>(`/admin/licenses/${id}/key`, {
+      license_key: licenseKey,
+    }),
   // Re-queues the "here is your key" mail. The address is the one on
   // the licence; the server does not accept one from here.
   resendLicenseEmail: (id: string) =>
@@ -481,7 +487,12 @@ export const admin = {
     external_customer_id?: string
     external_workspace_id?: string
     valid_until?: string
+    key_mode?: "random" | "exact" | "template"
+    key_value?: string
+    key_template?: string
   }) => post<License>("/admin/licenses", data),
+  createLicenseBatch: (data: LicenseBatchCreateRequest, idempotencyKey: string) =>
+    post<LicenseBatchResult>("/admin/licenses/batch", data, { "Idempotency-Key": idempotencyKey }),
   // Empty valid_until clears the expiry (perpetual license).
   setLicenseValidUntil: (id: string, validUntil: string) =>
     post<License>(`/admin/licenses/${id}/valid-until`, { valid_until: validUntil }),
@@ -947,6 +958,33 @@ export interface License {
   activations?: Activation[]
   seats?: Seat[]
   addons?: LicenseAddon[]
+}
+
+export interface LicenseBatchCreateRequest {
+  product_id: string
+  plan_id: string
+  count: number
+  key_mode: "random" | "exact" | "template"
+  key_value?: string
+  key_template?: string
+  email_mode: "random"
+  email_domain: string
+  notes?: string
+  external_customer_id?: string
+  external_workspace_id?: string
+  valid_until?: string
+  send_email: false
+}
+
+export interface LicenseBatchItem extends License {
+  license_key: string
+}
+
+export interface LicenseBatchResult {
+  batch_id: string
+  requested_count: number
+  created_count: number
+  licenses: LicenseBatchItem[]
 }
 
 // The portal always receives the key: it is the customer's own

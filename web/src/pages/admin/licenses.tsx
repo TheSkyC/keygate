@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  AlertTriangle,
   Ban,
   Check,
   Copy,
+  Download,
   Eye,
+  FileText,
   Mail,
   Package,
   Pause,
@@ -63,8 +66,120 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type TranslationKeys, useI18n } from "@/i18n"
-import { type AdminSeat, admin, errorCode, errorDetails, type License, type Plan, type UsageCounter } from "@/lib/api"
+import {
+  type AdminSeat,
+  admin,
+  errorCode,
+  errorDetails,
+  type License,
+  type LicenseBatchCreateRequest,
+  type LicenseBatchResult,
+  type Plan,
+  type UsageCounter,
+} from "@/lib/api"
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
+
+type LicenseKeyMode = "random" | "exact" | "template"
+
+type CreateLicenseSubmission =
+  | {
+      kind: "single"
+      data: {
+        product_id: string
+        plan_id: string
+        email: string
+        notes?: string
+        external_customer_id?: string
+        external_workspace_id?: string
+        valid_until?: string
+        key_mode: LicenseKeyMode
+        key_value?: string
+        key_template?: string
+      }
+    }
+  | {
+      kind: "batch"
+      data: LicenseBatchCreateRequest
+      idempotencyKey: string
+    }
+
+function normalizeLicenseKey(value: string): string {
+  return value.trim().toUpperCase()
+}
+
+function validLicenseKey(value: string): boolean {
+  const key = normalizeLicenseKey(value)
+  return key.length > 0 && key.length <= 128 && /^[A-Z0-9_-]+$/.test(key)
+}
+
+function normalizeEmailDomain(value: string): string {
+  return value.trim().replace(/^@+/, "").toLowerCase()
+}
+
+function validEmailDomain(value: string): boolean {
+  const domain = normalizeEmailDomain(value)
+  return (
+    domain.length > 0 &&
+    domain.length <= 253 &&
+    domain.includes(".") &&
+    !domain.includes("..") &&
+    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(domain)
+  )
+}
+
+function defaultEmailDomain(): string {
+  const host = window.location.hostname.toLowerCase()
+  return host && host !== "localhost" && host !== "127.0.0.1" && validEmailDomain(host) ? host : "example.com"
+}
+
+function templateProblem(template: string, count: number): "empty" | "format" | "unique" | null {
+  const normalized = normalizeLicenseKey(template)
+  if (!normalized) return "empty"
+  if (normalized.length > 128) return "format"
+  const skeleton = normalized.replace(/\{(RANDOM|SEQ|BATCH|DATE)\}/g, "X")
+  if (/[{}]/.test(skeleton) || !/^[A-Z0-9_-]+$/.test(skeleton)) return "format"
+  if (count > 1 && !/\{(RANDOM|SEQ)\}/.test(normalized)) return "unique"
+  return null
+}
+
+function previewKeyTemplate(template: string, count: number): { id: string; key: string }[] {
+  const normalized = normalizeLicenseKey(template)
+  if (!normalized) return []
+  const now = new Date()
+  const date = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}${String(
+    now.getUTCDate(),
+  ).padStart(2, "0")}`
+  const width = Math.max(4, String(count).length)
+  return Array.from({ length: Math.min(count, 5) }, (_, i) => ({
+    id: String(i + 1),
+    key: normalized
+      .replaceAll("{RANDOM}", "XXXXXXXX")
+      .replaceAll("{SEQ}", String(i + 1).padStart(width, "0"))
+      .replaceAll("{BATCH}", "A1B2C3D4")
+      .replaceAll("{DATE}", date),
+  }))
+}
+
+function csvCell(value: unknown): string {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`
+}
+
+function downloadText(filename: string, contents: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([contents], { type }))
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
 
 // A date picked in the expiry field means "valid through that whole
 // day" in the admin's local timezone, so the license dies at local
@@ -117,6 +232,7 @@ export default function LicensesPage() {
   })
 
   const [creating, setCreating] = useState(false)
+  const [batchResult, setBatchResult] = useState<LicenseBatchResult | null>(null)
   // The open license lives in the URL (?id=), so the dashboard's links
   // to a license, a reload and the back button all land on it.
   const [params, setParams] = useSearchParams()
@@ -139,12 +255,25 @@ export default function LicensesPage() {
   // double click issues one license, not two.
   const issuing = useRef(false)
   const createMut = useMutation({
-    mutationFn: admin.createLicense,
+    mutationFn: (data: Extract<CreateLicenseSubmission, { kind: "single" }>["data"]) => admin.createLicense(data),
     onSuccess: () => {
       // The dashboard's totals and the product's counts change too.
       qc.invalidateQueries({ queryKey: ["admin"] })
       setCreating(false)
       showToast(t("toast.licenseCreated"), "success")
+    },
+    onError: (e: Error) => showToast(e.message, "error"),
+    onSettled: () => {
+      issuing.current = false
+    },
+  })
+  const batchMut = useMutation({
+    mutationFn: ({ data, idempotencyKey }: Extract<CreateLicenseSubmission, { kind: "batch" }>) =>
+      admin.createLicenseBatch(data, idempotencyKey),
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ["admin"] })
+      setCreating(false)
+      setBatchResult(result)
     },
     onError: (e: Error) => showToast(e.message, "error"),
     onSettled: () => {
@@ -352,17 +481,20 @@ export default function LicensesPage() {
           open
           onClose={() => setCreating(false)}
           products={products}
-          onSubmit={(d) => {
+          onSubmit={(submission) => {
             if (issuing.current) return
             issuing.current = true
-            createMut.mutate(d)
+            if (submission.kind === "single") createMut.mutate(submission.data)
+            else batchMut.mutate(submission)
           }}
-          loading={createMut.isPending}
+          loading={createMut.isPending || batchMut.isPending}
         />
       )}
 
       {/* Detail */}
       {viewing && <LicenseDetail key={viewing} id={viewing} onClose={() => setViewing(null)} />}
+
+      {batchResult && <BatchResultDialog result={batchResult} onClose={() => setBatchResult(null)} />}
     </div>
   )
 }
@@ -377,25 +509,36 @@ function CreateLicenseDialog({
   open: boolean
   onClose: () => void
   products: { id: string; name: string; type?: string }[]
-  onSubmit: (d: {
-    product_id: string
-    plan_id: string
-    email: string
-    notes?: string
-    external_customer_id?: string
-    external_workspace_id?: string
-    valid_until?: string
-  }) => void
+  onSubmit: (submission: CreateLicenseSubmission) => void
   loading: boolean
 }) {
   const { t } = useI18n()
   const [productId, setProductId] = useState(products[0]?.id || "")
   const [email, setEmail] = useState("")
+  const [emailDomain, setEmailDomain] = useState(defaultEmailDomain)
+  const [countText, setCountText] = useState("1")
   const [notes, setNotes] = useState("")
   const [planId, setPlanId] = useState("")
   const [externalCustomerID, setExternalCustomerID] = useState("")
   const [externalWorkspaceID, setExternalWorkspaceID] = useState("")
   const [validUntil, setValidUntil] = useState("")
+  const [keyMode, setKeyMode] = useState<LicenseKeyMode>("random")
+  const [fixedKey, setFixedKey] = useState("")
+  const [keyTemplate, setKeyTemplate] = useState("")
+  const idempotencyKey = useRef<string | null>(null)
+  const idempotencyBody = useRef<string | null>(null)
+
+  const count = Number(countText)
+  const countValid = Number.isInteger(count) && count >= 1 && count <= 500
+  const isBatch = countValid && count > 1
+  const normalizedTemplate = normalizeLicenseKey(keyTemplate)
+  const templateIssue = keyMode === "template" ? templateProblem(keyTemplate, countValid ? count : 1) : null
+  const fixedKeyValid = keyMode !== "exact" || validLicenseKey(fixedKey)
+  const templateValid = keyMode !== "template" || templateIssue === null
+  const emailValid = isBatch ? validEmailDomain(emailDomain) : email.trim().length > 0
+  const fixedBatchBlocked = isBatch && keyMode === "exact"
+  const lowEntropyKey = keyMode === "exact" && validLicenseKey(fixedKey) && normalizeLicenseKey(fixedKey).length < 16
+  const preview = keyMode === "template" ? previewKeyTemplate(normalizedTemplate, countValid ? count : 1) : []
 
   // Show a hint right under the product dropdown so admin knows what
   // they're committing to — saas licenses don't get device activation,
@@ -429,14 +572,45 @@ function CreateLicenseDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            onSubmit({
+            if (loading || !countValid || !emailValid || !fixedKeyValid || !templateValid || fixedBatchBlocked) {
+              return
+            }
+            const common = {
               product_id: productId,
               plan_id: planId,
-              email,
-              notes,
+              notes: notes.trim() || undefined,
               external_customer_id: externalCustomerID.trim() || undefined,
               external_workspace_id: externalWorkspaceID.trim() || undefined,
               valid_until: validUntil ? endOfDayISO(validUntil) : undefined,
+            }
+            if (isBatch) {
+              const data: LicenseBatchCreateRequest = {
+                ...common,
+                count,
+                key_mode: keyMode,
+                email_mode: "random",
+                email_domain: normalizeEmailDomain(emailDomain),
+                send_email: false,
+              }
+              if (keyMode === "exact") data.key_value = normalizeLicenseKey(fixedKey)
+              if (keyMode === "template") data.key_template = normalizedTemplate
+              const body = JSON.stringify(data)
+              if (idempotencyKey.current === null || idempotencyBody.current !== body) {
+                idempotencyKey.current = newIdempotencyKey()
+                idempotencyBody.current = body
+              }
+              onSubmit({ kind: "batch", data, idempotencyKey: idempotencyKey.current })
+              return
+            }
+            onSubmit({
+              kind: "single",
+              data: {
+                ...common,
+                email: email.trim(),
+                key_mode: keyMode,
+                key_value: keyMode === "exact" ? normalizeLicenseKey(fixedKey) : undefined,
+                key_template: keyMode === "template" ? normalizedTemplate : undefined,
+              },
             })
           }}
           className="flex min-h-0 flex-1 flex-col gap-4"
@@ -467,8 +641,113 @@ function CreateLicenseDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label>{t("common.email")}</Label>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <Label>{t("licenses.quantity")}</Label>
+              <Input
+                type="number"
+                min={1}
+                max={500}
+                value={countText}
+                onChange={(e) => setCountText(e.target.value)}
+                required
+              />
+              <p className="text-xs text-muted-foreground">{t("licenses.quantityHint")}</p>
+            </div>
+            <div className="space-y-2">
+              <Label>{t("licenses.keyMode")}</Label>
+              <Select value={keyMode} onValueChange={(value) => setKeyMode(value as LicenseKeyMode)}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="random">{t("licenses.keyModeRandom")}</SelectItem>
+                  <SelectItem value="exact">{t("licenses.keyModeExact")}</SelectItem>
+                  <SelectItem value="template">{t("licenses.keyModeTemplate")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {keyMode === "exact" && (
+              <div className="space-y-2">
+                <Label>{t("licenses.fixedKey")}</Label>
+                <Input
+                  value={fixedKey}
+                  onChange={(e) => setFixedKey(e.target.value.toUpperCase())}
+                  placeholder="FREE"
+                  maxLength={128}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">{t("licenses.fixedKeyHint")}</p>
+                {!fixedKeyValid && <p className="text-xs text-destructive">{t("licenses.invalidKey")}</p>}
+                {fixedBatchBlocked && <p className="text-xs text-destructive">{t("licenses.fixedKeyBatch")}</p>}
+                {fixedBatchBlocked && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setKeyMode("template")
+                      setKeyTemplate(`${normalizeLicenseKey(fixedKey) || "FREE"}-{batch}-{seq}`)
+                    }}
+                  >
+                    <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                    {t("licenses.convertToTemplate")}
+                  </Button>
+                )}
+                {lowEntropyKey && (
+                  <div className="flex items-start gap-2 rounded-md border border-amber-300/60 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{t("licenses.fixedKeyRisk")}</span>
+                  </div>
+                )}
+              </div>
+            )}
+            {keyMode === "template" && (
+              <div className="space-y-2">
+                <Label>{t("licenses.keyTemplate")}</Label>
+                <Input
+                  value={keyTemplate}
+                  onChange={(e) => setKeyTemplate(e.target.value.toUpperCase())}
+                  placeholder="FREE-{batch}-{seq}"
+                  maxLength={128}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">{t("licenses.keyTemplateHint")}</p>
+                {templateIssue === "format" && (
+                  <p className="text-xs text-destructive">{t("licenses.invalidTemplate")}</p>
+                )}
+                {templateIssue === "unique" && (
+                  <p className="text-xs text-destructive">{t("licenses.templateNeedsVariation")}</p>
+                )}
+                {preview.length > 0 && templateIssue === null && (
+                  <div className="rounded-md border bg-muted/40 p-3">
+                    <p className="mb-2 text-xs font-medium">{t("licenses.keyTemplatePreview")}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {preview.map((item) => (
+                        <code key={item.id} className="rounded bg-background px-1.5 py-0.5 text-xs">
+                          {item.key}
+                        </code>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-xs text-muted-foreground">{t("licenses.keyTemplatePreviewHint")}</p>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label>{isBatch ? t("licenses.emailDomain") : t("common.email")}</Label>
+              {isBatch ? (
+                <>
+                  <Input
+                    value={emailDomain}
+                    onChange={(e) => setEmailDomain(e.target.value)}
+                    placeholder="example.com"
+                    required
+                  />
+                  <p className="text-xs text-muted-foreground">{t("licenses.emailDomainHint")}</p>
+                  {!emailValid && <p className="text-xs text-destructive">{t("licenses.invalidEmailDomain")}</p>}
+                </>
+              ) : (
+                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              )}
             </div>
             <div className="space-y-2">
               <Label>{t("licenses.notesOptional")}</Label>
@@ -513,11 +792,136 @@ function CreateLicenseDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={loading || !planId}>
-              {loading ? t("common.loading") : t("licenses.issue")}
+            <Button
+              type="submit"
+              disabled={
+                loading ||
+                !planId ||
+                !countValid ||
+                !emailValid ||
+                !fixedKeyValid ||
+                !templateValid ||
+                fixedBatchBlocked
+              }
+            >
+              {loading ? t("common.loading") : isBatch ? t("licenses.batchIssue") : t("licenses.issue")}
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function BatchResultDialog({ result, onClose }: { result: LicenseBatchResult; onClose: () => void }) {
+  const { t } = useI18n()
+  const [copied, setCopied] = useState(false)
+  const safeBatch = result.batch_id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12) || "batch"
+  const keys = result.licenses.map((license) => license.license_key)
+
+  const copyAll = () => {
+    navigator.clipboard.writeText(keys.join("\n"))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  const exportCSV = () => {
+    const fields = [
+      "batch_id",
+      "license_key",
+      "product",
+      "plan",
+      "email",
+      "status",
+      "notes",
+      "activation_term_minutes",
+      "created_at",
+    ]
+    const rows = result.licenses.map((license) =>
+      [
+        result.batch_id,
+        license.license_key,
+        license.product?.name || license.product_id,
+        license.plan?.name || license.plan_id,
+        license.email,
+        license.status,
+        license.notes || "",
+        license.activation_term_minutes,
+        license.created_at,
+      ]
+        .map(csvCell)
+        .join(","),
+    )
+    downloadText(
+      `keygate-${safeBatch}.csv`,
+      `\uFEFF${[fields.join(","), ...rows].join("\r\n")}`,
+      "text/csv;charset=utf-8",
+    )
+  }
+
+  const exportTXT = () => {
+    downloadText(`keygate-${safeBatch}.txt`, `${keys.join("\r\n")}\r\n`, "text/plain;charset=utf-8")
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex h-[min(760px,88vh)] max-w-3xl flex-col overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>{t("licenses.batchCreated")}</DialogTitle>
+          <DialogDescription>
+            {t("licenses.batchCreatedDesc", { count: result.created_count, batch: result.batch_id })}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>{t("licenses.batchId")}:</span>
+          <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">{result.batch_id}</code>
+          <span>·</span>
+          <span>
+            {result.created_count}/{result.requested_count}
+          </span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-muted/95 backdrop-blur">
+              <tr>
+                <th className="w-12 px-3 py-2 font-medium">#</th>
+                <th className="px-3 py-2 font-medium">{t("licenses.licenseKey")}</th>
+                <th className="px-3 py-2 font-medium">{t("common.email")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.licenses.map((license, index) => (
+                <tr key={license.id} className="border-t">
+                  <td className="px-3 py-2 text-muted-foreground">{index + 1}</td>
+                  <td className="px-3 py-2">
+                    <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5">{license.license_key}</code>
+                  </td>
+                  <td className="px-3 py-2 text-muted-foreground">{license.email}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("licenses.batchResultHint")}</p>
+        <DialogFooter className="flex-wrap sm:justify-between">
+          <Button variant="outline" onClick={onClose}>
+            {t("common.close")}
+          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={copyAll}>
+              {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
+              {copied ? t("licenses.copyAllDone") : t("licenses.copyAll")}
+            </Button>
+            <Button variant="outline" onClick={exportCSV}>
+              <Download className="mr-2 h-4 w-4" />
+              {t("licenses.exportCsv")}
+            </Button>
+            <Button variant="outline" onClick={exportTXT}>
+              <FileText className="mr-2 h-4 w-4" />
+              {t("licenses.exportTxt")}
+            </Button>
+          </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -667,6 +1071,21 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
       setConfirmRotate(false)
     },
   })
+  const [editingKey, setEditingKey] = useState(false)
+  const keyChangeMut = useMutation({
+    mutationFn: (key: string) => admin.setLicenseKey(id, key),
+    onSuccess: (result) => {
+      setRevealedKey(result.license_key)
+      qc.invalidateQueries({ queryKey: ["admin", "license", id] })
+      qc.invalidateQueries({ queryKey: ["admin", "licenses"] })
+      setEditingKey(false)
+      showToast(
+        result.changed ? t("licenses.keyChangedDesc", { count: result.devices_removed }) : t("licenses.keyUnchanged"),
+        "success",
+      )
+    },
+    onError: (e: Error) => showToast(e.message, "error"),
+  })
   const copyKey = () => {
     const write = (key: string) => {
       navigator.clipboard.writeText(key)
@@ -747,6 +1166,16 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                         onClick={() => setConfirmRotate(true)}
                       >
                         <RotateCw className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6"
+                        title={t("licenses.customKey")}
+                        aria-label={t("licenses.customKey")}
+                        onClick={() => setEditingKey(true)}
+                      >
+                        <Pencil className="h-3 w-3" />
                       </Button>
                     </div>
                   </div>
@@ -1256,6 +1685,14 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             </div>
           </AlertDialogContent>
         </AlertDialog>
+        {editingKey && lic && (
+          <CustomKeyDialog
+            currentKey={maskKey(lic.license_key_hint, lic.license_key_prefix)}
+            onClose={() => setEditingKey(false)}
+            onSubmit={(key) => keyChangeMut.mutate(key)}
+            loading={keyChangeMut.isPending}
+          />
+        )}
         <AlertDialog open={!!confirmDeactivation} onOpenChange={() => setConfirmDeactivation(null)}>
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -1275,6 +1712,77 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             </div>
           </AlertDialogContent>
         </AlertDialog>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function CustomKeyDialog({
+  currentKey,
+  onClose,
+  onSubmit,
+  loading,
+}: {
+  currentKey: string
+  onClose: () => void
+  onSubmit: (key: string) => void
+  loading: boolean
+}) {
+  const { t } = useI18n()
+  const [value, setValue] = useState("")
+  const key = normalizeLicenseKey(value)
+  const valid = validLicenseKey(value)
+  const lowEntropy = valid && key.length < 16
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !loading && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("licenses.customKeyTitle")}</DialogTitle>
+          <DialogDescription>{t("licenses.customKeyDesc")}</DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (valid && !loading) onSubmit(key)
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-2">
+            <Label>{t("licenses.licenseKey")}</Label>
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{t("licenses.currentKey")}</span>
+              <code className="rounded bg-muted px-2 py-1 text-xs">{currentKey}</code>
+            </div>
+            <Input
+              autoFocus
+              value={value}
+              onChange={(e) => setValue(e.target.value.toUpperCase())}
+              placeholder="FREE"
+              maxLength={128}
+              required
+            />
+            <p className="text-xs text-muted-foreground">{t("licenses.fixedKeyHint")}</p>
+            {!valid && value.length > 0 && <p className="text-xs text-destructive">{t("licenses.invalidKey")}</p>}
+          </div>
+          <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <div className="space-y-2">
+              <p>{t("licenses.customKeyWarning")}</p>
+              {lowEntropy && (
+                <p className="font-medium text-amber-700 dark:text-amber-400">{t("licenses.customKeyLowEntropy")}</p>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={loading || !valid}>
+              {loading ? t("common.loading") : t("licenses.confirmChange")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
