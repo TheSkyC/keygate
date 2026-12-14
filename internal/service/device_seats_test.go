@@ -214,3 +214,145 @@ func TestDeviceSeatVerifyFailsClosedAfterExpiry(t *testing.T) {
 		t.Fatalf("expired seat verification error = %v, want 404 LICENSE_NOT_FOUND", err)
 	}
 }
+
+func TestDeviceSeatAdminChangesControlOnlineVerification(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 1)
+	svc, privateKey := newDeviceSeatService(t, s)
+
+	activated, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-admin", IdentifierType: "device",
+	})
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+
+	past := time.Now().Add(-time.Minute).UTC()
+	if _, err := s.SetDeviceSeatValidUntil(ctx, lic.ID, activated.DeviceSeatID, past, nil); err != nil {
+		t.Fatalf("set past deadline: %v", err)
+	}
+	_, err = svc.Verify(ctx, VerifyInput{LicenseKey: lic.LicenseKey, Identifier: "machine-admin"})
+	requireDeviceSeatSDKNotFound(t, err, "verify after admin shortened deadline")
+
+	future := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+	note := "人工补发"
+	if _, err := s.SetDeviceSeatValidUntil(ctx, lic.ID, activated.DeviceSeatID, future, &note); err != nil {
+		t.Fatalf("set future deadline: %v", err)
+	}
+	verified, err := svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-admin", Nonce: "nonce-after-extension",
+	})
+	if err != nil {
+		t.Fatalf("verify after admin extended deadline: %v", err)
+	}
+	token, err := license.Verify(verified.Token, license.PublicKey(privateKey))
+	if err != nil {
+		t.Fatalf("verify token: %v", err)
+	}
+	if token.ValidUntil != future.Unix() || token.ExpiresAt > future.Unix() {
+		t.Fatalf("token deadline = vun %d exp %d, want vun %d and exp <= it",
+			token.ValidUntil, token.ExpiresAt, future.Unix())
+	}
+
+	if _, err := s.RevokeDeviceSeat(ctx, lic.ID, activated.DeviceSeatID); err != nil {
+		t.Fatalf("revoke seat: %v", err)
+	}
+	_, err = svc.Verify(ctx, VerifyInput{LicenseKey: lic.LicenseKey, Identifier: "machine-admin"})
+	requireDeviceSeatSDKNotFound(t, err, "verify after admin revoked seat")
+
+	if _, err := s.RestoreDeviceSeat(ctx, lic.ID, activated.DeviceSeatID); err != nil {
+		t.Fatalf("restore seat: %v", err)
+	}
+	if _, err := svc.Verify(ctx, VerifyInput{LicenseKey: lic.LicenseKey, Identifier: "machine-admin"}); err != nil {
+		t.Fatalf("verify after admin restored seat: %v", err)
+	}
+}
+
+func TestDeviceSeatLicenseLifecycleBlocksEveryDevice(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	svc, _ := newDeviceSeatService(t, s)
+
+	for _, identifier := range []string{"machine-lifecycle-a", "machine-lifecycle-b"} {
+		if _, err := svc.Activate(ctx, ActivateInput{
+			LicenseKey: lic.LicenseKey, Identifier: identifier, IdentifierType: "device",
+		}); err != nil {
+			t.Fatalf("activate %s: %v", identifier, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name   string
+		update string
+	}{
+		{"revoked", "UPDATE licenses SET status = 'revoked' WHERE id = ?"},
+		{"suspended", "UPDATE licenses SET status = 'suspended', valid_until = NULL WHERE id = ?"},
+		{"expired", "UPDATE licenses SET status = 'active', valid_until = now() - interval '1 minute' WHERE id = ?"},
+	} {
+		if _, err := s.DB.NewRaw(tc.update, lic.ID).Exec(ctx); err != nil {
+			t.Fatalf("set license %s: %v", tc.name, err)
+		}
+		for _, identifier := range []string{"machine-lifecycle-a", "machine-lifecycle-b"} {
+			_, err := svc.Verify(ctx, VerifyInput{LicenseKey: lic.LicenseKey, Identifier: identifier})
+			requireDeviceSeatSDKNotFound(t, err, "verify while license is "+tc.name)
+		}
+	}
+}
+
+func TestDeviceSeatSurvivesKeyRotationWithoutResettingTerm(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 1)
+	svc, _ := newDeviceSeatService(t, s)
+
+	first, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "machine-rotated", IdentifierType: "device",
+	})
+	if err != nil {
+		t.Fatalf("activate before rotation: %v", err)
+	}
+	originalDeadline := *first.ValidUntil
+
+	newKey, removed, err := s.RotateLicenseKey(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("rotate license key: %v", err)
+	}
+	if len(removed) != 1 {
+		t.Fatalf("rotated key removed %d activations, want 1", len(removed))
+	}
+	_, err = svc.Verify(ctx, VerifyInput{LicenseKey: lic.LicenseKey, Identifier: "machine-rotated"})
+	requireDeviceSeatSDKNotFound(t, err, "verify with rotated-out key")
+
+	time.Sleep(20 * time.Millisecond)
+	again, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: newKey, Identifier: "machine-rotated", IdentifierType: "device",
+	})
+	if err != nil {
+		t.Fatalf("reactivate with new key: %v", err)
+	}
+	if again.DeviceSeatID != first.DeviceSeatID || again.ValidUntil == nil ||
+		!again.ValidUntil.Equal(originalDeadline) {
+		t.Fatalf("reactivation changed seat or deadline: before id=%s until=%v after id=%s until=%v",
+			first.DeviceSeatID, originalDeadline, again.DeviceSeatID, again.ValidUntil)
+	}
+	count, err := s.CountDeviceSeats(ctx, lic.ID)
+	if err != nil {
+		t.Fatalf("count device seats: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("device seats after rotation and reactivation = %d, want 1", count)
+	}
+}
+
+func requireDeviceSeatSDKNotFound(t *testing.T, err error, action string) {
+	t.Helper()
+	var appErr *apperr.AppError
+	if !errors.As(err, &appErr) || appErr.Code != "LICENSE_NOT_FOUND" || appErr.Status != 404 {
+		t.Fatalf("%s error = %v, want 404 LICENSE_NOT_FOUND", action, err)
+	}
+}
