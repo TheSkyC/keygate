@@ -351,14 +351,14 @@ const pl = {
   "licenses.convertToTemplate": "Użyj FREE-{batch}-{seq}",
   "licenses.keyTemplate": "Szablon klucza licencyjnego",
   "licenses.keyTemplateHint":
-    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać {seq} lub {random}, aby każdy klucz był unikalny.",
+    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
   "licenses.keyTemplatePreview": "Podgląd struktury",
   "licenses.keyTemplatePreviewHint":
     "Rzeczywiste losowe wartości i identyfikator partii serwer przydziela podczas wysyłania.",
   "licenses.invalidKey": "Używaj tylko liter, cyfr, myślników i podkreśleń, maksymalnie 128 znaków.",
   "licenses.invalidTemplate": "Używaj tylko liter, cyfr, myślników, podkreśleń i czterech obsługiwanych zmiennych.",
   "licenses.templateNeedsVariation":
-    "Szablon wielu kluczy musi zawierać {seq} lub {random}, aby każdy klucz był unikalny.",
+    "Szablon wielu kluczy musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
   "licenses.emailDomain": "Domena losowego e-maila",
   "licenses.emailDomainHint":
     "Licencje w partii używają generowanych adresów, np. kg-abc123@domain. Żaden e-mail nie jest wysyłany.",

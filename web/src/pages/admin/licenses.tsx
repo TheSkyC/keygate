@@ -138,7 +138,7 @@ function templateProblem(template: string, count: number): "empty" | "format" | 
   if (normalized.length > 128) return "format"
   const skeleton = normalized.replace(/\{(RANDOM|SEQ|BATCH|DATE)\}/g, "X")
   if (/[{}]/.test(skeleton) || !/^[A-Z0-9_-]+$/.test(skeleton)) return "format"
-  if (count > 1 && !/\{(RANDOM|SEQ)\}/.test(normalized)) return "unique"
+  if (count > 1 && !/\{(RANDOM|SEQ|BATCH)\}/.test(normalized)) return "unique"
   return null
 }
 
