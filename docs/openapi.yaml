@@ -430,6 +430,12 @@ paths:
           any device activated. The one move is a device activated with
           the license's key before members had keys of their own: it
           moves, once, to the member whose key activates it.
+        - A device-scoped license (`activation_term_scope: device`) starts
+          an independent term when each device first activates and gives
+          the device a durable seat. Reactivating the same device reuses
+          its seat and deadline. Expired and revoked seats remain counted
+          against `max_activations`. Device-scoped licenses require
+          `identifier_type: device`.
         - Atomic enforcement of the plan's `max_activations`, times the
           seats bought on a plan sold per seat (concurrent retries can
           never exceed the cap)
@@ -493,7 +499,8 @@ paths:
           description: |
             `BAD_REQUEST`: missing fields, blank or too long identifier,
             invalid `identifier_type`, label too long, invalid `nonce`. Also
-            `INVALID_IDEMPOTENCY_KEY`.
+            `INVALID_IDEMPOTENCY_KEY`. `DEVICE_FINGERPRINT_REQUIRED`: a
+            device-scoped license was called with a non-device identifier.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "403":
           description: |
@@ -501,6 +508,8 @@ paths:
             `LICENSE_SUSPENDED`, `LICENSE_REVOKED` or `LICENSE_INVALID`.
             `SEAT_PAUSED`: a member's key while the license holds more
             people than seats and this member joined beyond the limit.
+            `DEVICE_SEAT_EXPIRED` or `DEVICE_SEAT_REVOKED`: the device
+            already owns a seat that is no longer usable for reactivation.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: |
@@ -510,6 +519,8 @@ paths:
         "409":
           description: |
             - `ACTIVATION_LIMIT`: slots exhausted, `details: {"max": 3, "current": 3}`
+            - `DEVICE_SEAT_NOT_CONFIGURED`: a device-scoped license has no positive activation term
+            - `ACTIVATION_SCOPE_CHANGED`: the license's activation scope changed between read and write; retry
             - `FLOATING_LICENSE`: the plan is floating; use floating checkout
             - `DEVICE_HELD`: a member's key on the device of another key on the license; the license owner can remove that device in the portal, after which the member activates it as their own
             - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device; see docs/device-trials.md)
@@ -4834,6 +4845,278 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /admin/licenses/{id}/device-seats:
+    get:
+      tags: [Admin Licenses]
+      summary: Device seats of a license
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Lists durable device seats of a
+        shared, device-scoped license key in `seat_no` order. Each
+        device's first successful activation consumes one seat and starts
+        its own independent term. Expired and revoked seats remain
+        consumed. The full device fingerprint is never returned; use
+        `device_ref` to distinguish seats. `remaining_seconds` is based
+        on the earlier of the seat deadline and the license-wide
+        deadline, and is `0` for expired or revoked seats.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - name: status
+          in: query
+          description: Filter by derived seat status; `all` returns every seat.
+          schema: { type: string, enum: [all, active, expired, revoked], default: all }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: A page of device seats and capacity summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Page"
+                      - type: object
+                        properties:
+                          device_seats:
+                            type: array
+                            items: { $ref: "#/components/schemas/DeviceSeat" }
+                          summary: { $ref: "#/components/schemas/DeviceSeatSummary" }
+        "400":
+          description: "`BAD_REQUEST`: status must be all, active, expired, or revoked"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/device-seats/{seat_id}:
+    patch:
+      tags: [Admin Licenses]
+      summary: Set a device seat deadline
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Sets the seat's absolute deadline and
+        switches `expiry_source` to `manual`. The deadline may be in the
+        past or future; revocation is a separate action. Optional `note`
+        is trimmed and stored as `expiry_note` (maximum 500 characters).
+        Changes are audited without the license key or full fingerprint.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: seat_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [valid_until]
+              properties:
+                valid_until:
+                  type: string
+                  format: date-time
+                  description: RFC 3339 timestamp; year must be between 2000 and 2200.
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: The updated device seat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceSeat" }
+        "400":
+          description: "`BAD_REQUEST`: missing or invalid deadline, invalid note, or invalid body"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`LICENSE_NOT_FOUND` or `DEVICE_SEAT_NOT_FOUND`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/device-seats/{seat_id}/extend:
+    post:
+      tags: [Admin Licenses]
+      summary: Extend a device seat
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Adds `minutes` to the later of now and
+        the current seat deadline, switches `expiry_source` to `manual`,
+        and can revive an expired seat. Optional `note` is trimmed and
+        stored as `expiry_note` (maximum 500 characters).
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: seat_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes]
+              properties:
+                minutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 5256000
+                  description: Minutes to add; maximum is ten years.
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: The updated device seat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceSeat" }
+        "400":
+          description: "`BAD_REQUEST`: minutes must be between 1 and 5256000, invalid note, or invalid body"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`LICENSE_NOT_FOUND` or `DEVICE_SEAT_NOT_FOUND`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/device-seats/{seat_id}/revoke:
+    post:
+      tags: [Admin Licenses]
+      summary: Revoke a device seat
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Marks the seat revoked, blocks online
+        verification and reactivation for that device, and keeps the seat
+        consumed against the license's activation capacity. Repeating the
+        call is idempotent. Optional `note` is stored in the audit entry.
+        Already-issued offline tokens remain valid until their signed
+        `exp`; revocation takes effect on the next online verification or
+        token issuance.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: seat_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: The updated device seat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceSeat" }
+        "400":
+          description: "`BAD_REQUEST`: invalid note or invalid body"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`LICENSE_NOT_FOUND` or `DEVICE_SEAT_NOT_FOUND`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/device-seats/{seat_id}/restore:
+    post:
+      tags: [Admin Licenses]
+      summary: Restore a revoked device seat
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Clears `revoked_at` without extending
+        the seat deadline; a seat whose deadline has passed remains
+        expired until an admin extends or changes it. Repeating the call
+        is idempotent. Already-issued offline tokens remain valid until
+        their signed `exp`.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: seat_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: The updated device seat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceSeat" }
+        "400":
+          description: "`BAD_REQUEST`: invalid note or invalid body"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`LICENSE_NOT_FOUND` or `DEVICE_SEAT_NOT_FOUND`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /admin/licenses/{id}/addons:
     get:
       tags: [Admin Licenses]
@@ -7231,7 +7514,8 @@ components:
                 | `fpr` | device binding fingerprint: the first 8 bytes of SHA-256(`did` + ":" + `pid`), hex encoded (16 characters) |
                 | `ftr` | feature entitlements, same as `features` |
                 | `iat`, `exp` | issued at; how long the client may stay offline before verifying again. `exp` is a check-in interval, not the license term, and never later than `vun` plus grace |
-                | `vun` | when the license itself lapses; absent = no expiry |
+                | `vun` | when the license itself lapses, or for a device-seat token the earlier of the seat and license deadlines; absent = no expiry |
+                | `dsid` | device-seat id bound to a device-scoped token; absent for legacy license-scoped tokens |
                 | `upd` | end of the maintenance period: install only releases published at or before this instant; absent = no separate limit |
                 | `grc` | grace days after `vun`; 0 for an activation-started term, a canceled license, or a trial that Stripe does not bill and whose plan names no fallback plan; at least 1 for a trial whose plan names a fallback plan, until it moves |
                 | `nce` | per-issuance nonce; the request's `nonce` when supplied, otherwise generated by the server |
@@ -7423,10 +7707,18 @@ components:
         activation_term_days:
           type: integer
           description: Whole-day compatibility representation of activation_term_minutes.
+        activation_term_scope:
+          type: string
+          enum: [license, device]
+          description: |
+            Frozen from the plan when the license was issued. `license`
+            keeps the original shared countdown started by the first
+            activation; `device` starts an independent countdown for each
+            device seat.
         activated_at:
           type: string
           format: date-time
-          description: When the first device successfully activated this license. Later activations never change it.
+          description: When the first device successfully activated this license. Later activations never change it. Absent for device-scoped licenses, whose deadlines live on device seats.
         valid_from: { type: string, format: date-time }
         valid_until:
           type: string
@@ -7493,9 +7785,63 @@ components:
         seat_id:
           type: string
           description: The member whose own key activated the device; absent for the license's key
+        device_seat_id:
+          type: string
+          format: uuid
+          description: Durable device seat that owns this activation's independent term; absent for legacy license-scoped activations
         member_email:
           type: string
           description: That member's address, where devices are listed for a license (the admin license, the portal)
+
+    DeviceSeat:
+      type: object
+      description: |
+        One durable device slot of a shared, device-scoped license. The
+        full device fingerprint is deliberately omitted; `device_ref` is
+        a stable non-reversible reference for the admin UI.
+      properties:
+        id: { type: string, format: uuid }
+        license_id: { type: string, format: uuid }
+        seat_no: { type: integer, description: "Monotonic seat number within the license, starting at 1" }
+        device_ref:
+          type: string
+          description: 16-character non-reversible reference derived from the device fingerprint
+        identifier_type:
+          type: string
+          enum: [device]
+        device_label: { type: string, description: "Human-readable device label, when supplied at activation" }
+        activation_term_minutes:
+          type: integer
+          description: Term frozen for this seat; the first successful activation sets the deadline from this value
+        activated_at: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        expiry_source:
+          type: string
+          enum: [automatic, manual]
+          description: "`automatic` is the activation-started deadline; `manual` means an admin changed or extended it"
+        expiry_note: { type: string }
+        status:
+          type: string
+          enum: [active, expired, revoked]
+          description: Derived from revocation and the earlier of the seat and license-wide deadlines
+        remaining_seconds:
+          type: integer
+          description: Seconds until the effective deadline; 0 for expired or revoked seats
+        revoked_at: { type: string, format: date-time }
+        last_verified_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    DeviceSeatSummary:
+      type: object
+      description: Capacity and derived status counts for a license's device seats.
+      properties:
+        capacity: { type: integer, description: "Maximum devices, from the license's activation limit" }
+        consumed: { type: integer, description: "Seats created so far, including expired and revoked seats" }
+        available: { type: integer, description: Remaining seats; never below zero }
+        active: { type: integer }
+        expired: { type: integer }
+        revoked: { type: integer }
 
     RotatedLicenseKey:
       type: object
