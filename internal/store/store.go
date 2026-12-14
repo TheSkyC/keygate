@@ -3120,7 +3120,7 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 	}
 
 	if count >= maxActivations {
-		return fmt.Errorf("activation limit reached")
+		return ErrActivationLimitReached
 	}
 	firstActivation := count == 0
 

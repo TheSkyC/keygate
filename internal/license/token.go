@@ -55,6 +55,9 @@ type VerifyToken struct {
 	GraceDays    int    `json:"grc"`
 	Nonce        string `json:"nce"`           // unique per-issuance to prevent replay
 	Fingerprint  string `json:"fpr,omitempty"` // SHA256(identifier+product_id) for binding
+	// DeviceSeatID binds a device-scoped token to its durable seat. It is
+	// omitted for legacy licence-scoped tokens.
+	DeviceSeatID string `json:"dsid,omitempty"`
 }
 
 // PrivateKeyFromHex parses a 32-byte ed25519 seed (64 hex chars) and

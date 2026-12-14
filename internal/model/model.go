@@ -574,6 +574,16 @@ type LicenseBatch struct {
 // bills is Stripe's to settle and keeps the plan's number.
 // Any other trial has none: the sweep expires it at its end date.
 func (l *License) GraceDays() int {
+	// Device-seat terms follow the plan's configured grace so that a plan
+	// with grace_days=0 stops exactly at its seat deadline, while an
+	// operator who deliberately configures grace gets the same value in
+	// assertUsable, the verify envelope and the signed token.
+	if l.ActivationTermScope == ActivationTermScopeDevice {
+		if l.Plan == nil {
+			return 0
+		}
+		return l.Plan.GraceDays
+	}
 	// A finite activation-started term is an exact pass duration. Applying
 	// the plan's subscription grace on top would turn a one-day pass into
 	// eight days on the default plan settings, and would let the signed

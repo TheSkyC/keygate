@@ -73,10 +73,12 @@ type ActivateInput struct {
 }
 
 type ActivateResult struct {
-	Status    string         `json:"status"` // "activated" | "already_activated"
-	LicenseID string         `json:"license_id"`
-	Token     string         `json:"token"`
-	Meta      map[string]any `json:"meta"`
+	Status       string         `json:"status"` // "activated" | "already_activated"
+	LicenseID    string         `json:"license_id"`
+	ValidUntil   *time.Time     `json:"valid_until,omitempty"`
+	DeviceSeatID string         `json:"device_seat_id,omitempty"`
+	Token        string         `json:"token"`
+	Meta         map[string]any `json:"meta"`
 	// TrialExpiresAt is set by StartTrial (keyless trials).
 	TrialExpiresAt *time.Time `json:"trial_expires_at,omitempty"`
 }
@@ -126,6 +128,10 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	}
 	if err := refuseFloating(lic); err != nil {
 		return nil, err
+	}
+
+	if lic.UsesDeviceSeats() {
+		return s.activateDeviceSeat(ctx, lic, in)
 	}
 
 	// A device already activated with this key, or asked about with the
@@ -193,7 +199,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 				Meta:  responseMeta(),
 			}, nil
 		}
-		if err.Error() == "activation limit reached" {
+		if errors.Is(err, store.ErrActivationLimitReached) {
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
 			count, _ := s.store.CountActivations(ctx, lic.ID)
 			// Off the request path: the refused client is not kept
@@ -358,6 +364,10 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 
 	if err := refuseFloating(lic); err != nil {
 		return nil, err
+	}
+
+	if lic.UsesDeviceSeats() {
+		return s.verifyDeviceSeat(ctx, lic, in)
 	}
 
 	act, err := s.store.FindActivation(ctx, lic.ID, in.Identifier)
@@ -689,6 +699,13 @@ func (s *LicenseService) tokenTTLFor(lic *model.License) time.Duration {
 // signToken also returns the feature map it signed, so a verify answer
 // reports exactly the features its token carries.
 func (s *LicenseService) signToken(ctx context.Context, lic *model.License, identifier, nonce string) (string, map[string]any, error) {
+	return s.signTokenWithPolicy(ctx, lic, identifier, nonce, lic.ValidUntil, s.effectiveGraceDays(lic), "")
+}
+
+// signTokenWithPolicy signs a token for an explicit effective deadline. Device
+// seats pass their own deadline and id; legacy licence-scoped callers keep
+// passing the licence deadline and no device-seat id.
+func (s *LicenseService) signTokenWithPolicy(ctx context.Context, lic *model.License, identifier, nonce string, deadline *time.Time, grace int, deviceSeatID string) (string, map[string]any, error) {
 	now := time.Now()
 
 	ents, err := LicenseFeatures(ctx, s.store, lic)
@@ -704,17 +721,12 @@ func (s *LicenseService) signToken(ctx context.Context, lic *model.License, iden
 	// six extra days. Clamp to whichever comes first.
 	expiresAt := now.Add(s.tokenTTLFor(lic))
 
-	// Grace comes from effectiveGraceDays so the token, the envelope
-	// around it and assertUsable cannot disagree about when this
-	// licence dies.
-	grace := s.effectiveGraceDays(lic)
-
-	var validUntil int64
-	if lic.ValidUntil != nil {
-		validUntil = lic.ValidUntil.Unix()
-		deadline := lic.ValidUntil.Add(time.Duration(grace) * 24 * time.Hour)
-		if deadline.Before(expiresAt) {
-			expiresAt = deadline
+	var validUntilUnix int64
+	if deadline != nil {
+		validUntilUnix = deadline.Unix()
+		graceDeadline := deadline.Add(time.Duration(max(grace, 0)) * 24 * time.Hour)
+		if graceDeadline.Before(expiresAt) {
+			expiresAt = graceDeadline
 		}
 	}
 
@@ -732,11 +744,12 @@ func (s *LicenseService) signToken(ctx context.Context, lic *model.License, iden
 		Features:     features,
 		IssuedAt:     now.Unix(),
 		ExpiresAt:    expiresAt.Unix(),
-		ValidUntil:   validUntil,
+		ValidUntil:   validUntilUnix,
 		UpdatesUntil: updatesUntil,
 		GraceDays:    grace,
 		Fingerprint:  license.Fingerprint(identifier, lic.ProductID),
 		Nonce:        nonce,
+		DeviceSeatID: deviceSeatID,
 	}
 	token, err := license.Sign(t, s.signingKey)
 	return token, features, err
