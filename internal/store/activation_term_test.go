@@ -10,7 +10,7 @@ import (
 	"github.com/tabloy/keygate/internal/store"
 )
 
-func activationTermFixture(t *testing.T, s *store.Store, ctx context.Context, termDays, maxActivations int) (*model.Plan, *model.License) {
+func activationTermFixture(t *testing.T, s *store.Store, ctx context.Context, termMinutes, maxActivations int) (*model.Plan, *model.License) {
 	t.Helper()
 	suffix := time.Now().Format("150405.000000000")
 	product := &model.Product{Name: "Activation Term", Slug: "activation-term-" + suffix, Type: "desktop"}
@@ -20,7 +20,8 @@ func activationTermFixture(t *testing.T, s *store.Store, ctx context.Context, te
 	plan := &model.Plan{
 		ProductID: product.ID, Name: "Activation Term", Slug: "activation-term-plan-" + suffix,
 		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: maxActivations,
-		ActivationTermDays: termDays,
+		ActivationTermMinutes: termMinutes,
+		ActivationTermDays:    termMinutes / (24 * 60),
 	}
 	if err := s.CreatePlan(ctx, plan); err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -40,9 +41,9 @@ func TestFirstActivationStartsTermOnce(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	_, lic := activationTermFixture(t, s, ctx, 2, 2)
-	if lic.ActivationTermDays != 2 {
-		t.Fatalf("license activation term = %d, want 2", lic.ActivationTermDays)
+	_, lic := activationTermFixture(t, s, ctx, 120, 2)
+	if lic.ActivationTermMinutes != 120 {
+		t.Fatalf("license activation term = %d minutes, want 120", lic.ActivationTermMinutes)
 	}
 	before, err := s.FindLicenseByID(ctx, lic.ID)
 	if err != nil {
@@ -64,8 +65,8 @@ func TestFirstActivationStartsTermOnce(t *testing.T) {
 	if first.ActivatedAt == nil || first.ValidUntil == nil {
 		t.Fatalf("first activation did not set activated_at and valid_until: %v %v", first.ActivatedAt, first.ValidUntil)
 	}
-	if got := first.ValidUntil.Sub(*first.ActivatedAt); got != 48*time.Hour {
-		t.Fatalf("first term = %v, want 48h", got)
+	if got := first.ValidUntil.Sub(*first.ActivatedAt); got != 2*time.Hour {
+		t.Fatalf("first term = %v, want 2h", got)
 	}
 	activatedAt, validUntil := *first.ActivatedAt, *first.ValidUntil
 
@@ -115,7 +116,7 @@ func TestReleasingAllDevicesDoesNotRestartTerm(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	_, lic := activationTermFixture(t, s, ctx, 2, 1)
+	_, lic := activationTermFixture(t, s, ctx, 120, 1)
 	firstActivation := &model.Activation{
 		LicenseID: lic.ID, Identifier: "first-machine", IdentifierType: "device",
 	}
@@ -164,7 +165,8 @@ func TestCreateRejectsFixedExpiryWithActivationTerm(t *testing.T) {
 	}
 	plan := &model.Plan{
 		ProductID: product.ID, Name: "Activation Conflict", Slug: "activation-conflict-plan-" + suffix,
-		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: 1, ActivationTermDays: 30,
+		LicenseType: "perpetual", LicenseModel: "standard", MaxActivations: 1,
+		ActivationTermMinutes: 30 * 24 * 60, ActivationTermDays: 30,
 	}
 	if err := s.CreatePlan(ctx, plan); err != nil {
 		t.Fatalf("create plan: %v", err)
@@ -185,7 +187,7 @@ func TestExpireActivationTermIgnoresPlanGrace(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	plan, lic := activationTermFixture(t, s, ctx, 1, 1)
+	plan, lic := activationTermFixture(t, s, ctx, 60, 1)
 	if _, err := s.DB.NewRaw(
 		"UPDATE plans SET grace_days = 7 WHERE id = ?", plan.ID,
 	).Exec(ctx); err != nil {

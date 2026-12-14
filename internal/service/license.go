@@ -211,7 +211,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	// activation term. Re-read before signing: the licence read before
 	// the transaction still has the pre-activation deadline, and its
 	// token would otherwise disagree with the row that just committed.
-	if lic.ActivationTermDays > 0 {
+	if lic.ActivationTermMinutes > 0 || lic.ActivationTermDays > 0 {
 		fresh, err := s.store.FindLicenseByID(ctx, lic.ID)
 		if err != nil {
 			return nil, apperr.Internal(err)

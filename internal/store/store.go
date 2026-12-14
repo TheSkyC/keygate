@@ -776,12 +776,12 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 	// license built from a plan that has since changed type is not
 	// written at all; the caller reads the plan again and rebuilds.
 	var planType string
-	var planTrialDays, planUpdatesDays, planActivationTermDays int
+	var planTrialDays, planUpdatesDays, planActivationTermMinutes int
 	if plan != nil {
 		if err := tx.NewRaw(
-			"SELECT license_type, trial_days, updates_days, activation_term_days FROM plans WHERE id = ?",
+			"SELECT license_type, trial_days, updates_days, activation_term_minutes FROM plans WHERE id = ?",
 			plan.ID,
-		).Scan(ctx, &planType, &planTrialDays, &planUpdatesDays, &planActivationTermDays); err != nil {
+		).Scan(ctx, &planType, &planTrialDays, &planUpdatesDays, &planActivationTermMinutes); err != nil {
 			return err
 		}
 		if planType != plan.LicenseType {
@@ -808,15 +808,16 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			return fmt.Errorf("%w: %s now grants %d trial days, not %d",
 				ErrPlanChanged, plan.ID, planTrialDays, plan.TrialDays)
 		}
-		if planActivationTermDays != plan.ActivationTermDays {
-			return fmt.Errorf("%w: %s now starts a %d-day activation term, not %d",
-				ErrPlanChanged, plan.ID, planActivationTermDays, plan.ActivationTermDays)
+		if planActivationTermMinutes != plan.ActivationTermMinutes {
+			return fmt.Errorf("%w: %s now starts a %d-minute activation term, not %d",
+				ErrPlanChanged, plan.ID, planActivationTermMinutes, plan.ActivationTermMinutes)
 		}
-		if planActivationTermDays > 0 && l.ValidUntil != nil {
+		if planActivationTermMinutes > 0 && l.ValidUntil != nil {
 			return fmt.Errorf("%w: a licence with a fixed valid_until cannot also start its term on activation",
 				ErrActivationTermConflict)
 		}
-		l.ActivationTermDays = planActivationTermDays
+		l.ActivationTermMinutes = planActivationTermMinutes
+		l.ActivationTermDays = planActivationTermMinutes / (24 * 60)
 	}
 
 	// A finite period is only worth writing while the product's feeds
@@ -3016,8 +3017,8 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 			UPDATE licenses
 			   SET activated_at = now(),
 			       valid_until = CASE
-			           WHEN activation_term_days > 0
-			           THEN now() + make_interval(days => activation_term_days)
+				           WHEN activation_term_minutes > 0
+				           THEN now() + make_interval(mins => activation_term_minutes)
 			           ELSE valid_until
 			       END,
 			       updated_at = now()

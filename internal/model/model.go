@@ -271,11 +271,13 @@ type Plan struct {
 	MaxActivations int `bun:",notnull" json:"max_activations"`
 	TrialDays      int `bun:",notnull" json:"trial_days"`
 	GraceDays      int `bun:",notnull" json:"grace_days"`
-	// ActivationTermDays starts a finite licence term when the first
+	// ActivationTermMinutes starts a finite licence term when the first
 	// device activates. 0 disables this and keeps the plan's ordinary
-	// valid_until behaviour. Only perpetual plans may set it.
-	ActivationTermDays int    `bun:",notnull" json:"activation_term_days"`
-	StripePriceID      string `json:"stripe_price_id,omitempty"`
+	// valid_until behaviour. Only perpetual plans may set it. The legacy
+	// day field mirrors whole days for older API clients.
+	ActivationTermMinutes int    `bun:",notnull" json:"activation_term_minutes"`
+	ActivationTermDays    int    `bun:",notnull" json:"activation_term_days"`
+	StripePriceID         string `json:"stripe_price_id,omitempty"`
 	// Maintenance period, perpetual plans only. UpdatesDays is how
 	// long a purchase includes updates for (0 = for life). A renewal
 	// is a one-time purchase of RenewalDays more, sold at
@@ -423,13 +425,15 @@ type License struct {
 	StripePendingUpdateExpiresAt *time.Time `bun:"stripe_pending_update_expires_at" json:"stripe_pending_update_expires_at,omitempty"`
 
 	Status string `bun:",notnull,default:'active'" json:"status"`
-	// ActivationTermDays is the plan's term frozen when this licence was
+	// ActivationTermMinutes is the plan's term frozen when this licence was
 	// issued. The first successful activation writes ValidUntil from the
-	// database clock; later activations never reset it.
-	ActivationTermDays int        `bun:",notnull" json:"activation_term_days"`
-	ActivatedAt        *time.Time `json:"activated_at,omitempty"`
-	ValidFrom          time.Time  `bun:",notnull,default:now()" json:"valid_from"`
-	ValidUntil         *time.Time `json:"valid_until,omitempty"`
+	// database clock; later activations never reset it. ActivationTermDays
+	// remains the whole-day compatibility representation.
+	ActivationTermMinutes int        `bun:",notnull" json:"activation_term_minutes"`
+	ActivationTermDays    int        `bun:",notnull" json:"activation_term_days"`
+	ActivatedAt           *time.Time `json:"activated_at,omitempty"`
+	ValidFrom             time.Time  `bun:",notnull,default:now()" json:"valid_from"`
+	ValidUntil            *time.Time `json:"valid_until,omitempty"`
 	// UpdatesUntil ends the maintenance period of a perpetual license:
 	// the license stays valid, but releases published after this date
 	// cannot be installed. Nil means no separate limit — the license
@@ -541,7 +545,7 @@ func (l *License) GraceDays() int {
 	// the plan's subscription grace on top would turn a one-day pass into
 	// eight days on the default plan settings, and would let the signed
 	// token outlive the committed valid_until.
-	if l.ActivationTermDays > 0 {
+	if l.ActivationTermMinutes > 0 || l.ActivationTermDays > 0 {
 		return 0
 	}
 	if l.Plan == nil {

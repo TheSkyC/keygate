@@ -1225,20 +1225,21 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		// Pointers so "omitted" (use the default) and an explicit 0
 		// ("no grace", "no timeout") stay distinguishable. Before, a
 		// zero-grace plan could only be made with a second PUT.
-		GraceDays            *int   `json:"grace_days"`
-		ActivationTermDays   int    `json:"activation_term_days"`
-		StripePriceID        string `json:"stripe_price_id"`
-		UpdatesDays          int    `json:"updates_days"`
-		RenewalDays          int    `json:"renewal_days"`
-		StripeRenewalPriceID string `json:"stripe_renewal_price_id"`
-		LicenseModel         string `json:"license_model"`
-		FloatingTimeout      *int   `json:"floating_timeout"`
-		TokenTTLDays         int    `json:"token_ttl_days"`
-		SelfSignup           bool   `json:"self_signup"`
-		SignupDailyCap       int    `json:"signup_daily_cap"`
-		SignupConsentText    string `json:"signup_consent_text"`
-		TrialFallbackPlanID  string `json:"trial_fallback_plan_id"`
-		SortOrder            int    `json:"sort_order"`
+		GraceDays             *int   `json:"grace_days"`
+		ActivationTermMinutes *int   `json:"activation_term_minutes"`
+		ActivationTermDays    *int   `json:"activation_term_days"`
+		StripePriceID         string `json:"stripe_price_id"`
+		UpdatesDays           int    `json:"updates_days"`
+		RenewalDays           int    `json:"renewal_days"`
+		StripeRenewalPriceID  string `json:"stripe_renewal_price_id"`
+		LicenseModel          string `json:"license_model"`
+		FloatingTimeout       *int   `json:"floating_timeout"`
+		TokenTTLDays          int    `json:"token_ttl_days"`
+		SelfSignup            bool   `json:"self_signup"`
+		SignupDailyCap        int    `json:"signup_daily_cap"`
+		SignupConsentText     string `json:"signup_consent_text"`
+		TrialFallbackPlanID   string `json:"trial_fallback_plan_id"`
+		SortOrder             int    `json:"sort_order"`
 		// PerSeat sells the plan by the seat, between MinQuantity and
 		// MaxQuantity (1 and 100 when left out).
 		PerSeat     bool `json:"per_seat"`
@@ -1296,8 +1297,11 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 			floatingTimeout = *req.FloatingTimeout
 		}
 	}
-	if req.ActivationTermDays > 0 && req.LicenseType != "perpetual" {
-		response.BadRequest(c, "activation_term_days is only available on perpetual plans")
+	activationTermMinutes, activationTermDays := activationTermFromRequest(
+		req.ActivationTermMinutes, req.ActivationTermDays, 0, 0,
+	)
+	if activationTermMinutes > 0 && req.LicenseType != "perpetual" {
+		response.BadRequest(c, "activation term is only available on perpetual plans")
 		return
 	}
 	maxActivations := 0
@@ -1305,13 +1309,13 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 		maxActivations = *req.MaxActivations
 	}
 	if err := validatePlanNumericBounds(planBounds{
-		MaxActivations:     maxActivations,
-		MaxSeats:           req.MaxSeats,
-		TrialDays:          req.TrialDays,
-		GraceDays:          graceDays,
-		FloatingTimeout:    floatingTimeout,
-		TokenTTLDays:       req.TokenTTLDays,
-		ActivationTermDays: req.ActivationTermDays,
+		MaxActivations:        maxActivations,
+		MaxSeats:              req.MaxSeats,
+		TrialDays:             req.TrialDays,
+		GraceDays:             graceDays,
+		FloatingTimeout:       floatingTimeout,
+		TokenTTLDays:          req.TokenTTLDays,
+		ActivationTermMinutes: activationTermMinutes,
 	}); err != nil {
 		response.BadRequest(c, err.Error())
 		return
@@ -1405,32 +1409,33 @@ func (h *AdminHandler) CreatePlan(c *gin.Context) {
 	}
 
 	p := &model.Plan{
-		ProductID:            req.ProductID,
-		Name:                 req.Name,
-		Slug:                 req.Slug,
-		LicenseType:          req.LicenseType,
-		BillingInterval:      billingInterval,
-		MaxActivations:       maxActivations,
-		MaxSeats:             req.MaxSeats,
-		TrialDays:            req.TrialDays,
-		GraceDays:            graceDays,
-		ActivationTermDays:   req.ActivationTermDays,
-		StripePriceID:        req.StripePriceID,
-		UpdatesDays:          maint.UpdatesDays,
-		RenewalDays:          maint.RenewalDays,
-		StripeRenewalPriceID: maint.StripeRenewalPriceID,
-		LicenseModel:         licenseModel,
-		FloatingTimeout:      floatingTimeout,
-		TokenTTLDays:         req.TokenTTLDays,
-		SelfSignup:           req.SelfSignup,
-		SignupDailyCap:       req.SignupDailyCap,
-		SignupConsentText:    req.SignupConsentText,
-		TrialFallbackPlanID:  req.TrialFallbackPlanID,
-		PerSeat:              req.PerSeat,
-		MinQuantity:          req.MinQuantity,
-		MaxQuantity:          req.MaxQuantity,
-		Active:               true,
-		SortOrder:            req.SortOrder,
+		ProductID:             req.ProductID,
+		Name:                  req.Name,
+		Slug:                  req.Slug,
+		LicenseType:           req.LicenseType,
+		BillingInterval:       billingInterval,
+		MaxActivations:        maxActivations,
+		MaxSeats:              req.MaxSeats,
+		TrialDays:             req.TrialDays,
+		GraceDays:             graceDays,
+		ActivationTermMinutes: activationTermMinutes,
+		ActivationTermDays:    activationTermDays,
+		StripePriceID:         req.StripePriceID,
+		UpdatesDays:           maint.UpdatesDays,
+		RenewalDays:           maint.RenewalDays,
+		StripeRenewalPriceID:  maint.StripeRenewalPriceID,
+		LicenseModel:          licenseModel,
+		FloatingTimeout:       floatingTimeout,
+		TokenTTLDays:          req.TokenTTLDays,
+		SelfSignup:            req.SelfSignup,
+		SignupDailyCap:        req.SignupDailyCap,
+		SignupConsentText:     req.SignupConsentText,
+		TrialFallbackPlanID:   req.TrialFallbackPlanID,
+		PerSeat:               req.PerSeat,
+		MinQuantity:           req.MinQuantity,
+		MaxQuantity:           req.MaxQuantity,
+		Active:                true,
+		SortOrder:             req.SortOrder,
 	}
 	if h.beforeCutoffWrite != nil {
 		h.beforeCutoffWrite()
@@ -1493,31 +1498,32 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	stored := *p
 
 	var req struct {
-		Name                 *string `json:"name"`
-		Slug                 *string `json:"slug"`
-		LicenseType          *string `json:"license_type"`
-		BillingInterval      *string `json:"billing_interval"`
-		MaxActivations       *int    `json:"max_activations"`
-		MaxSeats             *int    `json:"max_seats"`
-		TrialDays            *int    `json:"trial_days"`
-		GraceDays            *int    `json:"grace_days"`
-		ActivationTermDays   *int    `json:"activation_term_days"`
-		StripePriceID        *string `json:"stripe_price_id"`
-		UpdatesDays          *int    `json:"updates_days"`
-		RenewalDays          *int    `json:"renewal_days"`
-		StripeRenewalPriceID *string `json:"stripe_renewal_price_id"`
-		LicenseModel         *string `json:"license_model"`
-		FloatingTimeout      *int    `json:"floating_timeout"`
-		TokenTTLDays         *int    `json:"token_ttl_days"`
-		SelfSignup           *bool   `json:"self_signup"`
-		SignupDailyCap       *int    `json:"signup_daily_cap"`
-		SignupConsentText    *string `json:"signup_consent_text"`
-		TrialFallbackPlanID  *string `json:"trial_fallback_plan_id"`
-		Active               *bool   `json:"active"`
-		SortOrder            *int    `json:"sort_order"`
-		PerSeat              *bool   `json:"per_seat"`
-		MinQuantity          *int    `json:"min_quantity"`
-		MaxQuantity          *int    `json:"max_quantity"`
+		Name                  *string `json:"name"`
+		Slug                  *string `json:"slug"`
+		LicenseType           *string `json:"license_type"`
+		BillingInterval       *string `json:"billing_interval"`
+		MaxActivations        *int    `json:"max_activations"`
+		MaxSeats              *int    `json:"max_seats"`
+		TrialDays             *int    `json:"trial_days"`
+		GraceDays             *int    `json:"grace_days"`
+		ActivationTermMinutes *int    `json:"activation_term_minutes"`
+		ActivationTermDays    *int    `json:"activation_term_days"`
+		StripePriceID         *string `json:"stripe_price_id"`
+		UpdatesDays           *int    `json:"updates_days"`
+		RenewalDays           *int    `json:"renewal_days"`
+		StripeRenewalPriceID  *string `json:"stripe_renewal_price_id"`
+		LicenseModel          *string `json:"license_model"`
+		FloatingTimeout       *int    `json:"floating_timeout"`
+		TokenTTLDays          *int    `json:"token_ttl_days"`
+		SelfSignup            *bool   `json:"self_signup"`
+		SignupDailyCap        *int    `json:"signup_daily_cap"`
+		SignupConsentText     *string `json:"signup_consent_text"`
+		TrialFallbackPlanID   *string `json:"trial_fallback_plan_id"`
+		Active                *bool   `json:"active"`
+		SortOrder             *int    `json:"sort_order"`
+		PerSeat               *bool   `json:"per_seat"`
+		MinQuantity           *int    `json:"min_quantity"`
+		MaxQuantity           *int    `json:"max_quantity"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request body")
@@ -1649,6 +1655,24 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		return
 	}
 
+	activationTermMinutes, activationTermDays := activationTermFromRequest(
+		req.ActivationTermMinutes, req.ActivationTermDays,
+		p.ActivationTermMinutes, p.ActivationTermDays,
+	)
+	if licenseType != "perpetual" {
+		// A type change clears hidden term fields even when the client sends
+		// the value it held before the change. A request that keeps the plan
+		// non-perpetual and tries to set a term is still rejected.
+		if licenseType == stored.LicenseType &&
+			(req.ActivationTermMinutes != nil || req.ActivationTermDays != nil) &&
+			activationTermMinutes != 0 {
+			response.BadRequest(c, "activation term is only available on perpetual plans")
+			return
+		}
+		activationTermMinutes = 0
+		activationTermDays = 0
+	}
+
 	// Numeric-range validation. Pull from the request when the
 	// field was provided, otherwise the existing row value (so a
 	// PATCH that doesn't touch a field doesn't accidentally reject
@@ -1656,9 +1680,9 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	check := planBounds{
 		MaxActivations: p.MaxActivations, MaxSeats: p.MaxSeats,
 		TrialDays: p.TrialDays, GraceDays: p.GraceDays,
-		FloatingTimeout:    p.FloatingTimeout,
-		TokenTTLDays:       p.TokenTTLDays,
-		ActivationTermDays: p.ActivationTermDays,
+		FloatingTimeout:       p.FloatingTimeout,
+		TokenTTLDays:          p.TokenTTLDays,
+		ActivationTermMinutes: activationTermMinutes,
 	}
 	if req.MaxActivations != nil {
 		check.MaxActivations = *req.MaxActivations
@@ -1677,9 +1701,6 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 	}
 	if req.TokenTTLDays != nil {
 		check.TokenTTLDays = *req.TokenTTLDays
-	}
-	if req.ActivationTermDays != nil {
-		check.ActivationTermDays = *req.ActivationTermDays
 	}
 	if err := validatePlanNumericBounds(check); err != nil {
 		response.BadRequest(c, err.Error())
@@ -1745,23 +1766,10 @@ func (h *AdminHandler) UpdatePlan(c *gin.Context) {
 		p.GraceDays = *req.GraceDays
 		cols = append(cols, "grace_days")
 	}
-	activationTermDays := p.ActivationTermDays
-	if req.ActivationTermDays != nil {
-		activationTermDays = *req.ActivationTermDays
-	}
-	if licenseType != "perpetual" {
-		// A type change clears hidden term fields even when the client sends
-		// the value it held before the change. A request that keeps the plan
-		// non-perpetual and tries to set a term is still rejected.
-		if licenseType == stored.LicenseType && req.ActivationTermDays != nil && *req.ActivationTermDays != 0 {
-			response.BadRequest(c, "activation_term_days is only available on perpetual plans")
-			return
-		}
-		activationTermDays = 0
-	}
-	if req.ActivationTermDays != nil || licenseType != stored.LicenseType {
+	if req.ActivationTermMinutes != nil || req.ActivationTermDays != nil || licenseType != stored.LicenseType {
+		p.ActivationTermMinutes = activationTermMinutes
 		p.ActivationTermDays = activationTermDays
-		cols = append(cols, "activation_term_days")
+		cols = append(cols, "activation_term_minutes", "activation_term_days")
 	}
 	purchasePrice := p.StripePriceID
 	if req.StripePriceID != nil {
@@ -2384,6 +2392,20 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 	})
 }
 
+// activationTermFromRequest keeps the minute field authoritative while
+// accepting the legacy day field from older clients. When both are present,
+// minutes wins; the stored day value mirrors whole days for compatibility.
+func activationTermFromRequest(minutes, days *int, currentMinutes, currentDays int) (int, int) {
+	switch {
+	case minutes != nil:
+		return *minutes, *minutes / (24 * 60)
+	case days != nil:
+		return *days * 24 * 60, *days
+	default:
+		return currentMinutes, currentDays
+	}
+}
+
 // planBounds carries the numeric fields that share the same range
 // rules across CreatePlan + UpdatePlan, so both paths can share one
 // validator. Zero is allowed everywhere (interpreted as "no limit"
@@ -2391,13 +2413,13 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 // bounds are sized to "more than any plausible plan" so legitimate
 // callers don't trip them.
 type planBounds struct {
-	MaxActivations     int
-	MaxSeats           int
-	TrialDays          int
-	GraceDays          int
-	ActivationTermDays int
-	FloatingTimeout    int // minutes
-	TokenTTLDays       int // 0 = server default
+	MaxActivations        int
+	MaxSeats              int
+	TrialDays             int
+	GraceDays             int
+	ActivationTermMinutes int
+	FloatingTimeout       int // minutes
+	TokenTTLDays          int // 0 = server default
 }
 
 // perSeatFields are the fields that sell a plan by the seat.
@@ -2457,10 +2479,10 @@ func validatePlanNumericBounds(b planBounds) error {
 		return fmt.Errorf("grace_days cannot be negative")
 	case b.GraceDays > 365:
 		return fmt.Errorf("grace_days cannot exceed 365")
-	case b.ActivationTermDays < 0:
-		return fmt.Errorf("activation_term_days cannot be negative")
-	case b.ActivationTermDays > 3650:
-		return fmt.Errorf("activation_term_days cannot exceed 3650")
+	case b.ActivationTermMinutes < 0:
+		return fmt.Errorf("activation_term_minutes cannot be negative")
+	case b.ActivationTermMinutes > 5256000:
+		return fmt.Errorf("activation_term_minutes cannot exceed 5256000")
 	case b.FloatingTimeout < 0:
 		return fmt.Errorf("floating_timeout cannot be negative")
 	case b.FloatingTimeout > 1440:
