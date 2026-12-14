@@ -283,6 +283,50 @@ func TestCreateLicenseWithSubscription_Atomic(t *testing.T) {
 	t.Log("transaction test passed: license and subscription created atomically")
 }
 
+func TestCreateLicensesWithSubscription_AtomicGroup(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	product := &model.Product{Name: "Batch Test", Slug: "batch-tx-" + time.Now().Format("150405.000000"), Type: "saas"}
+	if err := s.CreateProduct(ctx, product); err != nil {
+		t.Fatalf("create product: %v", err)
+	}
+	plan := &model.Plan{
+		ProductID: product.ID, Name: "Batch", Slug: "batch",
+		LicenseType: "subscription", LicenseModel: "standard", GraceDays: 7,
+	}
+	if err := s.CreatePlan(ctx, plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+
+	suffix := time.Now().Format("150405.000000")
+	licenses := []*model.License{
+		{ProductID: product.ID, PlanID: plan.ID, Email: "one@example.com", LicenseKey: "BATCH-ONE-" + suffix, Status: model.StatusActive},
+		{ProductID: product.ID, PlanID: plan.ID, Email: "two@example.com", LicenseKey: "BATCH-TWO-" + suffix, Status: model.StatusActive},
+	}
+	if err := s.CreateLicensesWithSubscription(ctx, licenses, plan); err != nil {
+		t.Fatalf("create license group: %v", err)
+	}
+	for _, l := range licenses {
+		if _, err := s.FindSubscriptionByLicense(ctx, l.ID); err != nil {
+			t.Fatalf("find subscription for %s: %v", l.ID, err)
+		}
+	}
+
+	newKey := "BATCH-ROLLBACK-" + suffix
+	conflicting := []*model.License{
+		{ProductID: product.ID, PlanID: plan.ID, Email: "three@example.com", LicenseKey: newKey, Status: model.StatusActive},
+		{ProductID: product.ID, PlanID: plan.ID, Email: "four@example.com", LicenseKey: licenses[0].LicenseKey, Status: model.StatusActive},
+	}
+	if err := s.CreateLicensesWithSubscription(ctx, conflicting, plan); err == nil {
+		t.Fatal("duplicate key in a license group unexpectedly succeeded")
+	}
+	if _, err := s.FindLicenseByKey(ctx, newKey); err == nil {
+		t.Fatal("the valid row from a failed group was not rolled back")
+	}
+}
+
 func TestFloatingCheckOutWithLimit_Atomic(t *testing.T) {
 	s := setupTestDB(t)
 	defer s.Close()

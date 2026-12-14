@@ -770,14 +770,43 @@ func (s *Store) CreateLicenseWithSubscription(ctx context.Context, l *model.Lice
 	return s.createLicenseWithSubscription(ctx, l, plan, nil, nil)
 }
 
-// createLicenseWithSubscription is CreateLicenseWithSubscription with
-// an optional guard after locking the plan and product, and an optional
-// callback after inserting the license and subscription. Both run in
+// CreateLicensesWithSubscription creates a group of licenses and their
+// subscription rows in one transaction. It is the batch equivalent of
+// CreateLicenseWithSubscription: every row is validated, inserted, or rolled
+// back together.
+func (s *Store) CreateLicensesWithSubscription(ctx context.Context, licenses []*model.License, plan *model.Plan) error {
+	return s.createLicensesWithSubscription(ctx, licenses, plan, nil, nil)
+}
+
+// createLicenseWithSubscription preserves the single-license transaction
+// contract with an optional guard after locking the plan and product, and an
+// optional callback after inserting the license and subscription. Both run in
 // the same transaction as the inserts.
 func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.License, plan *model.Plan,
 	guard, afterInsert func(ctx context.Context, tx bun.Tx) error) error {
-	if err := s.prepareLicenseForInsert(l); err != nil {
-		return err
+	return s.createLicensesWithSubscription(ctx, []*model.License{l}, plan, guard, afterInsert)
+}
+
+// createLicensesWithSubscription is the shared transaction implementation for
+// one or many licenses. The plan snapshot checks, activation-term conflict,
+// maintenance-period gate, inserts and optional callback all use the same
+// transaction and the same product/plan locks.
+func (s *Store) createLicensesWithSubscription(ctx context.Context, licenses []*model.License, plan *model.Plan,
+	guard, afterInsert func(ctx context.Context, tx bun.Tx) error) error {
+	if len(licenses) == 0 {
+		return fmt.Errorf("create licenses: no licenses supplied")
+	}
+	primary := licenses[0]
+	for i, l := range licenses {
+		if l == nil {
+			return fmt.Errorf("create licenses: license %d is nil", i+1)
+		}
+		if l.ProductID != primary.ProductID || l.PlanID != primary.PlanID {
+			return fmt.Errorf("create licenses: license %d has a different product or plan", i+1)
+		}
+		if err := s.prepareLicenseForInsert(l); err != nil {
+			return err
+		}
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -789,7 +818,7 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 	// The rows this insert references are locked first and the gate
 	// after: the other order deadlocks against a product or plan
 	// edit. Locking them also pins the plan for the checks below.
-	if err := LockReferencedRowsIn(ctx, tx, l.PlanID, l.ProductID); err != nil {
+	if err := LockReferencedRowsIn(ctx, tx, primary.PlanID, primary.ProductID); err != nil {
 		return err
 	}
 	if guard != nil {
@@ -842,12 +871,14 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 			return fmt.Errorf("%w: %s now starts a %d-minute activation term, not %d",
 				ErrPlanChanged, plan.ID, planActivationTermMinutes, plan.ActivationTermMinutes)
 		}
-		if planActivationTermMinutes > 0 && l.ValidUntil != nil {
-			return fmt.Errorf("%w: a licence with a fixed valid_until cannot also start its term on activation",
-				ErrActivationTermConflict)
+		for i, l := range licenses {
+			if planActivationTermMinutes > 0 && l.ValidUntil != nil {
+				return fmt.Errorf("%w: license %d has a fixed valid_until and cannot also start its term on activation",
+					ErrActivationTermConflict, i+1)
+			}
+			l.ActivationTermMinutes = planActivationTermMinutes
+			l.ActivationTermDays = planActivationTermMinutes / (24 * 60)
 		}
-		l.ActivationTermMinutes = planActivationTermMinutes
-		l.ActivationTermDays = planActivationTermMinutes / (24 * 60)
 	}
 
 	// A finite period is only worth writing while the product's feeds
@@ -858,7 +889,14 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 	// gated again, since. The trigger only sees whether the gate is
 	// on: it would reject the first case for good and wave the second
 	// one through while the public feed's links are still usable.
-	if l.UpdatesUntil != nil {
+	needsUpdatePeriodGate := false
+	for _, l := range licenses {
+		if l.UpdatesUntil != nil {
+			needsUpdatePeriodGate = true
+			break
+		}
+	}
+	if needsUpdatePeriodGate {
 		// The rollout confirmation is read here, on this transaction,
 		// and held until it commits: callers check it before they get
 		// this far, and an operator switching it off in between would
@@ -872,10 +910,10 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 		if !on {
 			return fmt.Errorf("%w: the maintenance features are switched off", ErrUpdatePeriodNotEnforceable)
 		}
-		if err := FeedGatingLockIn(ctx, tx, l.ProductID); err != nil {
+		if err := FeedGatingLockIn(ctx, tx, primary.ProductID); err != nil {
 			return err
 		}
-		ok, why, err := FeedsCanEnforcePeriodsIn(ctx, tx, l.ProductID, s.feedURLTTL())
+		ok, why, err := FeedsCanEnforcePeriodsIn(ctx, tx, primary.ProductID, s.feedURLTTL())
 		if err != nil {
 			return err
 		}
@@ -884,24 +922,29 @@ func (s *Store) createLicenseWithSubscription(ctx context.Context, l *model.Lice
 		}
 	}
 
-	if _, err := tx.NewInsert().Model(l).Exec(ctx); err != nil {
+	if _, err := tx.NewInsert().Model(&licenses).Exec(ctx); err != nil {
 		return err
 	}
 
 	if plan != nil && (planType == "subscription" || planType == "trial") {
-		sub := &model.Subscription{
-			ID:        newID(),
-			LicenseID: l.ID,
-			PlanID:    plan.ID,
-			Status:    l.Status,
-		}
+		subs := make([]*model.Subscription, 0, len(licenses))
+		var trialStart, trialEnd *time.Time
 		if planType == "trial" && planTrialDays > 0 {
 			now := time.Now()
-			sub.TrialStart = &now
 			until := now.Add(time.Duration(planTrialDays) * 24 * time.Hour)
-			sub.TrialEnd = &until
+			trialStart, trialEnd = &now, &until
 		}
-		if _, err := tx.NewInsert().Model(sub).Exec(ctx); err != nil {
+		for _, l := range licenses {
+			subs = append(subs, &model.Subscription{
+				ID:         newID(),
+				LicenseID:  l.ID,
+				PlanID:     plan.ID,
+				Status:     l.Status,
+				TrialStart: trialStart,
+				TrialEnd:   trialEnd,
+			})
+		}
+		if _, err := tx.NewInsert().Model(&subs).Exec(ctx); err != nil {
 			return err
 		}
 	}
