@@ -778,6 +778,45 @@ func (s *Store) CreateLicensesWithSubscription(ctx context.Context, licenses []*
 	return s.createLicensesWithSubscription(ctx, licenses, plan, nil, nil)
 }
 
+// CreateLicenseBatch records a batch row and all its licenses in one
+// transaction. The batch is inserted under the same product/plan locks as the
+// licenses, so a failure in either part rolls back both.
+func (s *Store) CreateLicenseBatch(ctx context.Context, batch *model.LicenseBatch, licenses []*model.License, plan *model.Plan) error {
+	if batch == nil {
+		return fmt.Errorf("create license batch: batch is nil")
+	}
+	if len(licenses) != batch.Count {
+		return fmt.Errorf("create license batch: batch count is %d but %d licenses were supplied", batch.Count, len(licenses))
+	}
+	for _, l := range licenses {
+		if l == nil {
+			return fmt.Errorf("create license batch: license is nil")
+		}
+		l.BatchID = batch.ID
+	}
+	return s.createLicensesWithSubscription(ctx, licenses, plan, func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewInsert().Model(batch).Exec(ctx)
+		return err
+	}, nil)
+}
+
+func (s *Store) FindLicenseBatchByIdempotencyHash(ctx context.Context, keyHash string) (*model.LicenseBatch, error) {
+	batch := new(model.LicenseBatch)
+	err := s.DB.NewSelect().Model(batch).
+		Where("idempotency_key_hash = ?", keyHash).
+		Scan(ctx)
+	return batch, err
+}
+
+func (s *Store) FindLicensesByBatchID(ctx context.Context, batchID string) ([]*model.License, error) {
+	var licenses []*model.License
+	err := s.DB.NewSelect().Model(&licenses).
+		Where("batch_id = ?", batchID).
+		Order("created_at ASC", "id ASC").
+		Scan(ctx)
+	return licenses, err
+}
+
 // createLicenseWithSubscription preserves the single-license transaction
 // contract with an optional guard after locking the plan and product, and an
 // optional callback after inserting the license and subscription. Both run in

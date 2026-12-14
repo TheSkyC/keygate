@@ -467,6 +467,9 @@ type License struct {
 	// model without a separate mapping table on their side.
 	ExternalCustomerID  string `bun:",notnull,default:''" json:"external_customer_id,omitempty"`
 	ExternalWorkspaceID string `bun:",notnull,default:''" json:"external_workspace_id,omitempty"`
+	// BatchID ties licenses created by the admin batch endpoint together.
+	// Empty for licenses created one at a time or before batches existed.
+	BatchID string `bun:",nullzero" json:"batch_id,omitempty"`
 
 	// SignupSource is SignupSourceSelf for a licence the customer
 	// claimed themselves on a self sign-up plan, empty otherwise.
@@ -534,6 +537,24 @@ type License struct {
 	WasExpired     bool       `bun:"-" json:"-"`
 	// Whether the row was revoked already: a revocation is told once.
 	WasRevoked bool `bun:"-" json:"-"`
+}
+
+// LicenseBatch records one administrator batch. Card material is intentionally
+// absent: keys can always be retrieved through the audited reveal endpoint.
+type LicenseBatch struct {
+	bun.BaseModel `bun:"table:license_batches"`
+
+	ID                     string    `bun:",pk" json:"id"`
+	ProductID              string    `bun:",notnull" json:"product_id"`
+	PlanID                 string    `bun:",notnull" json:"plan_id"`
+	ActorType              string    `bun:",notnull,default:''" json:"actor_type"`
+	ActorID                string    `bun:",notnull,default:''" json:"actor_id"`
+	KeyMode                string    `bun:",notnull" json:"key_mode"`
+	Count                  int       `bun:",notnull" json:"count"`
+	Notes                  string    `bun:",notnull,default:''" json:"notes,omitempty"`
+	IdempotencyKeyHash     string    `bun:",notnull,default:''" json:"-"`
+	IdempotencyRequestHash string    `bun:",notnull,default:''" json:"-"`
+	CreatedAt              time.Time `bun:",nullzero,default:now()" json:"created_at"`
 }
 
 // GraceDays is how many days past ValidUntil the licence's key keeps

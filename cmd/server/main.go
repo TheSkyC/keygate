@@ -1161,6 +1161,7 @@ func main() {
 		// Mails the key to the address on the licence, for a send
 		// that never arrived. Recipient is not caller-supplied.
 		licWrite.POST("/licenses/:id/resend-email", adminH.ResendLicenseEmail)
+		licWrite.POST("/licenses/batch", adminH.CreateLicenseBatch)
 		licWrite.POST("/licenses", adminH.CreateLicense)
 		licWrite.POST("/licenses/:id/refund", adminH.RefundLicense)
 		licWrite.POST("/licenses/:id/revoke", adminH.RevokeLicense)
