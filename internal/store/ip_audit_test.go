@@ -188,3 +188,60 @@ func TestDeviceSeatRecordsClaimAndLastIP(t *testing.T) {
 		t.Fatalf("repeat activation = %+v seat %+v", repeat, repeat.Seat)
 	}
 }
+
+func TestLicenseIPEventsSampleAndPrune(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatFixture(t, s, ctx, 3)
+
+	record := func() {
+		t.Helper()
+		if err := s.RecordLicenseIPUsage(ctx, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionVerify,
+			Outcome: model.IPOutcomeAllowed, IPAddress: "203.0.113.44",
+		}); err != nil {
+			t.Fatalf("record IP usage: %v", err)
+		}
+	}
+	record()
+	_, before, err := s.ListLicenseIPEvents(ctx, lic.ID, store.LicenseIPEventFilter{}, 0, 50)
+	if err != nil || before != 1 {
+		t.Fatalf("first event total = %d, err %v, want 1", before, err)
+	}
+	record()
+	_, stillOne, err := s.ListLicenseIPEvents(ctx, lic.ID, store.LicenseIPEventFilter{}, 0, 50)
+	if err != nil || stillOne != 1 {
+		t.Fatalf("same-bucket event total = %d, err %v, want 1", stillOne, err)
+	}
+
+	if _, err := s.DB.ExecContext(ctx, `
+		UPDATE license_ip_summary
+		   SET last_seen_at = now() - interval '25 hours'
+		 WHERE license_id = ? AND ip_address = ?`, lic.ID, "203.0.113.44"); err != nil {
+		t.Fatalf("age summary bucket: %v", err)
+	}
+	record()
+	_, afterBucket, err := s.ListLicenseIPEvents(ctx, lic.ID, store.LicenseIPEventFilter{}, 0, 50)
+	if err != nil || afterBucket != 2 {
+		t.Fatalf("next-bucket event total = %d, err %v, want 2", afterBucket, err)
+	}
+
+	if _, err := s.DB.ExecContext(ctx, `
+		UPDATE license_ip_events SET created_at = now() - interval '120 days'
+		 WHERE license_id = ?`, lic.ID); err != nil {
+		t.Fatalf("age events: %v", err)
+	}
+	deleted, err := s.PruneLicenseIPEvents(ctx, time.Now().Add(-90*24*time.Hour))
+	if err != nil || deleted != 2 {
+		t.Fatalf("prune events = %d, err %v, want 2", deleted, err)
+	}
+	_, remaining, err := s.ListLicenseIPEvents(ctx, lic.ID, store.LicenseIPEventFilter{}, 0, 50)
+	if err != nil || remaining != 0 {
+		t.Fatalf("events after prune = %d, err %v, want 0", remaining, err)
+	}
+	_, summaryRows, err := s.ListLicenseIPActivity(ctx, lic.ID, "", 0, 50)
+	if err != nil || summaryRows != 1 {
+		t.Fatalf("summary after prune = %d, err %v, want 1", summaryRows, err)
+	}
+}

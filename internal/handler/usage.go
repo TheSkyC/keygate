@@ -41,6 +41,7 @@ func (h *UsageHandler) RecordUsage(c *gin.Context) {
 		Metadata:   req.Metadata,
 		ProductID:  str(productID),
 		IPAddress:  c.ClientIP(),
+		PeerIP:     peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)
@@ -60,7 +61,7 @@ func (h *UsageHandler) GetQuotaStatus(c *gin.Context) {
 	}
 
 	productID, _ := c.Get("product_id")
-	result, err := h.svc.GetQuotaStatus(c.Request.Context(), req.LicenseKey, req.Feature, str(productID))
+	result, err := h.svc.GetQuotaStatusWithIP(c.Request.Context(), req.LicenseKey, req.Feature, str(productID), c.ClientIP(), peerIP(c))
 	if err != nil {
 		writeAppErr(c, err)
 		return

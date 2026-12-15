@@ -36,6 +36,12 @@ func trialError(err error) error {
 // owner, gets TRIAL_ALREADY_USED: an anonymous request never recovers
 // someone's licence.
 func (s *LicenseService) StartTrial(ctx context.Context, planID, identifier, ip string) (*ActivateResult, error) {
+	return s.StartTrialWithPeer(ctx, planID, identifier, ip, "")
+}
+
+// StartTrialWithPeer is StartTrial with the direct peer address kept for
+// the license IP audit.
+func (s *LicenseService) StartTrialWithPeer(ctx context.Context, planID, identifier, ip, peer string) (*ActivateResult, error) {
 	plan, err := s.store.FindPlanByID(ctx, planID)
 	if err != nil {
 		return nil, trialError(err)
@@ -107,7 +113,7 @@ func (s *LicenseService) StartTrial(ctx context.Context, planID, identifier, ip 
 		return nil, trialUnavailable()
 	}
 	result, err := s.Activate(ctx, ActivateInput{LicenseKey: key, Identifier: identifier,
-		IdentifierType: "device", ProductID: product.ID, IPAddress: ip})
+		IdentifierType: "device", ProductID: product.ID, IPAddress: ip, PeerIP: peer})
 	if err != nil {
 		return nil, err
 	}

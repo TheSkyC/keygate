@@ -76,6 +76,7 @@ type RecordUsageInput struct {
 	Metadata   map[string]any
 	ProductID  string
 	IPAddress  string
+	PeerIP     string
 }
 
 type RecordUsageResult struct {
@@ -87,9 +88,12 @@ type RecordUsageResult struct {
 	PeriodKey string `json:"period_key"`
 }
 
-func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*RecordUsageResult, error) {
+func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (out *RecordUsageResult, err error) {
 	if in.Quantity <= 0 {
 		in.Quantity = 1
+	}
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
 	}
 
 	// Public SDK endpoint: collapse every "license unavailable"
@@ -100,6 +104,17 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (*R
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionUsage,
+			Outcome: outcome, ReasonCode: reason,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		}, outcome, reason)
+	}()
 
 	quota, err := s.quotaFor(ctx, lic, in.Feature)
 	if err != nil {
@@ -236,10 +251,29 @@ type QuotaStatus struct {
 }
 
 func (s *UsageService) GetQuotaStatus(ctx context.Context, licenseKey, feature, productID string) (*QuotaStatus, error) {
+	return s.GetQuotaStatusWithIP(ctx, licenseKey, feature, productID, "", "")
+}
+
+// GetQuotaStatusWithIP is GetQuotaStatus for a public SDK request that
+// carries client attribution for the license IP audit.
+func (s *UsageService) GetQuotaStatusWithIP(ctx context.Context, licenseKey, feature, productID, ip, peer string) (out *QuotaStatus, err error) {
+	if normalized := normalizeRequestIP(ip); normalized != "" {
+		ip = normalized
+	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, "", true)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionUsageStatus,
+			IPAddress: ip, PeerIP: peer,
+		}, outcome, reason)
+	}()
 
 	quota, err := s.quotaFor(ctx, lic, feature)
 	if err != nil {

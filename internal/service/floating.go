@@ -27,6 +27,7 @@ type CheckOutInput struct {
 	Label      string
 	ProductID  string
 	IPAddress  string
+	PeerIP     string
 }
 
 type CheckOutResult struct {
@@ -36,7 +37,10 @@ type CheckOutResult struct {
 	Max       int       `json:"max_sessions"`
 }
 
-func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (*CheckOutResult, error) {
+func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (out *CheckOutResult, err error) {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	// Public SDK endpoint: collapse every "can't help you" condition
 	// (missing key, wrong product, non-activation product type,
 	// non-floating plan, suspended/revoked/expired) to one 404. Each
@@ -59,6 +63,16 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (*Chec
 		}
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionFloatingCheckout,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: true,
+		}, outcome, reason)
+	}()
 
 	timeout := lic.Plan.FloatingTimeout
 	if timeout <= 0 {
@@ -112,10 +126,30 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (*Chec
 }
 
 func (s *FloatingService) CheckIn(ctx context.Context, licenseKey, identifier, productID string) error {
+	return s.CheckInWithIP(ctx, licenseKey, identifier, productID, "", "")
+}
+
+// CheckInWithIP releases a floating session and records its client IP.
+// This endpoint remains exempt from the allowlist so a client can always
+// clean up a session.
+func (s *FloatingService) CheckInWithIP(ctx context.Context, licenseKey, identifier, productID, ip, peer string) (err error) {
+	if normalized := normalizeRequestIP(ip); normalized != "" {
+		ip = normalized
+	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapActivations, true)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionFloatingCheckin,
+			IPAddress: ip, PeerIP: peer, RecordEvent: true,
+		}, outcome, reason)
+	}()
 	// A member's key ends only that member's session.
 	if err := s.store.CheckInFloating(ctx, lic.ID, identifier, keySeatID(lic)); err != nil {
 		return apperr.Internal(err)
@@ -125,6 +159,15 @@ func (s *FloatingService) CheckIn(ctx context.Context, licenseKey, identifier, p
 }
 
 func (s *FloatingService) Heartbeat(ctx context.Context, licenseKey, identifier, productID string) (*CheckOutResult, error) {
+	return s.HeartbeatWithIP(ctx, licenseKey, identifier, productID, "", "")
+}
+
+// HeartbeatWithIP renews a floating session and samples its client IP
+// into the license audit.
+func (s *FloatingService) HeartbeatWithIP(ctx context.Context, licenseKey, identifier, productID, ip, peer string) (out *CheckOutResult, err error) {
+	if normalized := normalizeRequestIP(ip); normalized != "" {
+		ip = normalized
+	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapActivations, true)
 	if err != nil {
 		return nil, err
@@ -136,6 +179,16 @@ func (s *FloatingService) Heartbeat(ctx context.Context, licenseKey, identifier,
 	if lic.Plan == nil || lic.Plan.LicenseModel != "floating" {
 		return nil, licenseNotFound()
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionFloatingHeartbeat,
+			IPAddress: ip, PeerIP: peer,
+		}, outcome, reason)
+	}()
 
 	timeout := 30
 	if lic.Plan != nil && lic.Plan.FloatingTimeout > 0 {

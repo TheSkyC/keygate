@@ -309,12 +309,17 @@ func (s *Store) RecordLicenseIPUsage(ctx context.Context, in LicenseIPUsageInput
 	}
 	defer tx.Rollback()
 
-	var existed bool
+	// Detail events are sampled on a 24-hour bucket per license/IP. A new
+	// address and an explicit policy/lifecycle event always write a row;
+	// repeated polling on a known address updates only the aggregate until
+	// the bucket is due again.
+	var eventDue bool
 	if err := tx.NewRaw(`
-		SELECT EXISTS (
-			SELECT 1 FROM license_ip_summary
+		SELECT COALESCE((
+			SELECT last_seen_at <= now() - interval '24 hours'
+			  FROM license_ip_summary
 			 WHERE license_id = ? AND ip_address = ?
-		)`, in.LicenseID, ip).Scan(ctx, &existed); err != nil {
+		), true)`, in.LicenseID, ip).Scan(ctx, &eventDue); err != nil {
 		return err
 	}
 
@@ -335,7 +340,7 @@ func (s *Store) RecordLicenseIPUsage(ctx context.Context, in LicenseIPUsageInput
 		return err
 	}
 
-	if in.RecordEvent || !existed {
+	if in.RecordEvent || eventDue {
 		event := &model.LicenseIPEvent{
 			ID:           newID(),
 			LicenseID:    in.LicenseID,
@@ -372,6 +377,17 @@ func (s *Store) ListLicenseIPActivity(ctx context.Context, licenseID, ip string,
 	var out []*model.LicenseIPSummary
 	err = q.Offset(offset).Limit(limit).Scan(ctx, &out)
 	return out, total, err
+}
+
+// PruneLicenseIPEvents deletes sampled detail rows older than before.
+// Aggregate rows are intentionally kept for the lifetime of the license.
+func (s *Store) PruneLicenseIPEvents(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.DB.NewDelete().Model((*model.LicenseIPEvent)(nil)).
+		Where("created_at < ?", before).Exec(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // ListLicenseIPEvents returns detail events newest first with the

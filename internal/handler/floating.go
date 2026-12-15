@@ -41,7 +41,8 @@ func (h *FloatingHandler) CheckOut(c *gin.Context) {
 	productID, _ := c.Get("product_id")
 	result, err := h.svc.CheckOut(c.Request.Context(), service.CheckOutInput{
 		LicenseKey: req.LicenseKey, Identifier: req.Identifier,
-		Label: req.Label, ProductID: str(productID), IPAddress: c.ClientIP(),
+		Label: req.Label, ProductID: str(productID),
+		IPAddress: c.ClientIP(), PeerIP: peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)
@@ -64,7 +65,7 @@ func (h *FloatingHandler) CheckIn(c *gin.Context) {
 		return
 	}
 	productID, _ := c.Get("product_id")
-	err := h.svc.CheckIn(c.Request.Context(), req.LicenseKey, req.Identifier, str(productID))
+	err := h.svc.CheckInWithIP(c.Request.Context(), req.LicenseKey, req.Identifier, str(productID), c.ClientIP(), peerIP(c))
 	if err != nil {
 		writeAppErr(c, err)
 		return
@@ -86,7 +87,7 @@ func (h *FloatingHandler) Heartbeat(c *gin.Context) {
 		return
 	}
 	productID, _ := c.Get("product_id")
-	result, err := h.svc.Heartbeat(c.Request.Context(), req.LicenseKey, req.Identifier, str(productID))
+	result, err := h.svc.HeartbeatWithIP(c.Request.Context(), req.LicenseKey, req.Identifier, str(productID), c.ClientIP(), peerIP(c))
 	if err != nil {
 		writeAppErr(c, err)
 		return

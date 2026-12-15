@@ -69,7 +69,8 @@ func (s *LicenseService) activateDeviceSeat(ctx context.Context, lic *model.Lice
 		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: outcome.Seat.ID,
 		DeviceRef: model.DeviceSeatReference(in.Identifier),
 		Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
-		IPAddress: in.IPAddress, RecordEvent: outcome.SeatCreated || outcome.IPChanged,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		RecordEvent: outcome.SeatCreated || outcome.IPChanged,
 	})
 
 	if outcome.AlreadyActivated {
@@ -173,7 +174,8 @@ func (s *LicenseService) verifyDeviceSeat(ctx context.Context, lic *model.Licens
 		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: seat.ID,
 		DeviceRef: model.DeviceSeatReference(in.Identifier),
 		Action:    model.IPActionVerify, Outcome: model.IPOutcomeAllowed,
-		IPAddress: in.IPAddress, RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
 	})
 
 	return &VerifyResult{

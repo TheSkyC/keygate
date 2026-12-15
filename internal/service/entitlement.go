@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/store"
 )
 
@@ -21,6 +22,8 @@ type CheckInput struct {
 	LicenseKey string
 	Feature    string // optional: check specific feature only
 	ProductID  string
+	IPAddress  string
+	PeerIP     string
 }
 
 type CheckResult struct {
@@ -42,7 +45,10 @@ type FeatureStatus struct {
 	ResetsAt  string `json:"resets_at,omitempty"`
 }
 
-func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (*CheckResult, error) {
+func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (out *CheckResult, err error) {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	// Public SDK endpoint: a 404 for any inaccessible license closes
 	// the existence-oracle. We use usabilityRequired=true so the
 	// suspended/revoked/expired status strings never escape this
@@ -51,6 +57,16 @@ func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (*CheckRe
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionEntitlement,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		}, outcome, reason)
+	}()
 
 	// Only "active" or "trialing" reach this point. The status field
 	// is kept in the response for SDK clients that key off it, but

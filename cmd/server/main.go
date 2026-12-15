@@ -40,6 +40,11 @@ import (
 	"github.com/tabloy/keygate/pkg/response"
 )
 
+// licenseIPEventRetention bounds the sampled IP detail table. The
+// per-license/IP aggregate rows are kept for the license lifetime; detail
+// events are operational evidence and expire after 90 days by default.
+const licenseIPEventRetention = 90 * 24 * time.Hour
+
 // credentialQueryParams are query parameters whose values must never
 // reach a log line. An updater sends a signed token this way when it
 // cannot set a header; the license key itself is refused in the URL,
@@ -539,6 +544,8 @@ func main() {
 	//     original 30-day expires_at.
 	//   - Idempotency keys: 24h TTL per row, lots of rows for high-
 	//     traffic SDK endpoints (activate / usage / floating-checkout).
+	//   - License IP detail events: sampled operational evidence retained
+	//     for 90 days; per-license/IP aggregates stay with the license.
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
@@ -550,6 +557,12 @@ func main() {
 				db.CleanExpiredOTPs(context.Background())
 				db.CleanExpiredRefreshTokens(context.Background())
 				_, _ = db.IdempotencyPruneExpired(context.Background())
+				if n, err := db.PruneLicenseIPEvents(context.Background(),
+					time.Now().Add(-licenseIPEventRetention)); err != nil {
+					logger.Warn("license IP event cleanup failed", "error", err)
+				} else if n > 0 {
+					logger.Info("license IP events pruned", "count", n)
+				}
 			}
 		}
 	}()
@@ -1180,6 +1193,8 @@ func main() {
 		licWrite.POST("/licenses/:id/stripe/unlink", adminH.UnlinkStripeSubscription)
 		licWrite.GET("/licenses/:id/usage", adminH.ListLicenseUsage)
 		licWrite.POST("/licenses/:id/usage/reset", adminH.ResetLicenseUsage)
+		licWrite.GET("/licenses/:id/ip-activity", adminH.ListLicenseIPActivity)
+		licWrite.GET("/licenses/:id/ip-events", adminH.ListLicenseIPEvents)
 		licWrite.GET("/licenses/:id/seats", adminH.ListLicenseSeats)
 		licWrite.GET("/licenses/:id/seats/:seat_id/key", adminH.RevealMemberKey)
 		licWrite.POST("/licenses/:id/seats/:seat_id/rotate-key", adminH.RotateMemberKey)

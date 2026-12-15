@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/store"
+	"github.com/tabloy/keygate/pkg/apperr"
 )
 
 // normalizeRequestIP canonicalizes an address before it reaches any
@@ -43,4 +45,26 @@ func recordLicenseIP(ctx context.Context, st *store.Store, logger *slog.Logger, 
 			"outcome", in.Outcome,
 			"error", err)
 	}
+}
+
+// auditAppErrorCode returns the stable public error code for an audit
+// reason. Internal errors deliberately collapse to INTERNAL_ERROR so no
+// database detail leaks into an append-only event row.
+func auditAppErrorCode(err error) string {
+	var ae *apperr.AppError
+	if errors.As(err, &ae) && ae.Code != "" {
+		return ae.Code
+	}
+	if err != nil {
+		return "INTERNAL_ERROR"
+	}
+	return ""
+}
+
+// recordLicenseIPDecision records one completed public SDK decision. The
+// caller decides whether the outcome is allowed, blocked or failed.
+func recordLicenseIPDecision(ctx context.Context, st *store.Store, logger *slog.Logger, in store.LicenseIPUsageInput, outcome, reason string) {
+	in.Outcome = outcome
+	in.ReasonCode = reason
+	recordLicenseIP(ctx, st, logger, in)
 }

@@ -30,6 +30,8 @@ func (h *EntitlementHandler) Check(c *gin.Context) {
 		LicenseKey: req.LicenseKey,
 		Feature:    req.Feature,
 		ProductID:  str(productID),
+		IPAddress:  c.ClientIP(),
+		PeerIP:     peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)

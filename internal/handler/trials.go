@@ -25,7 +25,7 @@ func (h *LicenseHandler) StartTrial(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := h.svc.StartTrial(c.Request.Context(), strings.TrimSpace(req.PlanID), id, c.ClientIP())
+	result, err := h.svc.StartTrialWithPeer(c.Request.Context(), strings.TrimSpace(req.PlanID), id, c.ClientIP(), peerIP(c))
 	if err != nil {
 		writeAppErr(c, err)
 		return

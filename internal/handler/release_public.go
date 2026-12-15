@@ -110,6 +110,8 @@ func (h *ReleasePublicHandler) Download(c *gin.Context) {
 		Version:    req.Version,
 		Platform:   req.Platform,
 		Channel:    req.Channel,
+		IPAddress:  c.ClientIP(),
+		PeerIP:     peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)
@@ -237,7 +239,7 @@ func (h *ReleasePublicHandler) parseFeedRequest(c *gin.Context) (req feedRequest
 	}
 	switch {
 	case key != "":
-		cutoff, err := h.svc.FeedCutoff(c.Request.Context(), key, prod.ID)
+		cutoff, err := h.svc.FeedCutoffWithIP(c.Request.Context(), key, prod.ID, c.ClientIP(), peerIP(c))
 		if err != nil {
 			writeAppErr(c, err)
 			return
@@ -252,7 +254,7 @@ func (h *ReleasePublicHandler) parseFeedRequest(c *gin.Context) (req feedRequest
 			response.NotFound(c, "license not found")
 			return
 		}
-		cutoff, err := h.svc.FeedCutoffForToken(c.Request.Context(), claims.LicenseID, prod.ID, claims.Identifier)
+		cutoff, err := h.svc.FeedCutoffForTokenWithIP(c.Request.Context(), claims.LicenseID, prod.ID, claims.Identifier, c.ClientIP(), peerIP(c))
 		if err != nil {
 			writeAppErr(c, err)
 			return

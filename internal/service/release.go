@@ -136,6 +136,8 @@ type DownloadInput struct {
 	Version    string // empty = latest in channel
 	Platform   string
 	Channel    string
+	IPAddress  string
+	PeerIP     string
 }
 
 // DownloadResult is what's returned to the client on successful authz.
@@ -886,7 +888,10 @@ func (s *ReleaseService) DeleteDraft(ctx context.Context, releaseID string) erro
 
 // GenerateDownload returns a license-gated presigned GET URL for the
 // (release, platform) artifact matching the request.
-func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput) (*DownloadResult, error) {
+func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput) (out *DownloadResult, err error) {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	in.Platform = NormalizePlatform(in.Platform)
 	if err := validatePlatform(in.Platform); err != nil {
 		return nil, apperr.New(400, "INVALID_PLATFORM", err.Error())
@@ -907,6 +912,16 @@ func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionDownload,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		}, outcome, reason)
+	}()
 
 	var rel *model.Release
 	if in.Version != "" {
@@ -1146,10 +1161,30 @@ func (s *ReleaseService) ListForFeed(ctx context.Context, productID, channel, pl
 // condition collapses into LICENSE_NOT_FOUND, as on the download
 // endpoint, so a feed URL cannot be used to probe keys.
 func (s *ReleaseService) FeedCutoff(ctx context.Context, licenseKey, productID string) (*time.Time, error) {
+	return s.FeedCutoffWithIP(ctx, licenseKey, productID, "", "")
+}
+
+// FeedCutoffWithIP is FeedCutoff with client attribution for the
+// license IP audit. It is the license-key feed entry point, so the
+// license allowlist applies here when enabled.
+func (s *ReleaseService) FeedCutoffWithIP(ctx context.Context, licenseKey, productID, ip, peer string) (out *time.Time, err error) {
+	if normalized := normalizeRequestIP(ip); normalized != "" {
+		ip = normalized
+	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapReleases, true)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionFeed,
+			IPAddress: ip, PeerIP: peer,
+		}, outcome, reason)
+	}()
 	return lic.EffectiveUpdatesUntil(), nil
 }
 
@@ -1166,6 +1201,15 @@ func (s *ReleaseService) FeedCutoff(ctx context.Context, licenseKey, productID s
 // released, the member removed or the seat paused keeps unlocking
 // updates until it expires.
 func (s *ReleaseService) FeedCutoffForToken(ctx context.Context, licenseID, productID, identifier string) (*time.Time, error) {
+	return s.FeedCutoffForTokenWithIP(ctx, licenseID, productID, identifier, "", "")
+}
+
+// FeedCutoffForTokenWithIP is FeedCutoffForToken with client
+// attribution for the license IP audit.
+func (s *ReleaseService) FeedCutoffForTokenWithIP(ctx context.Context, licenseID, productID, identifier, ip, peer string) (out *time.Time, err error) {
+	if normalized := normalizeRequestIP(ip); normalized != "" {
+		ip = normalized
+	}
 	lic, err := s.store.FindLicenseByID(ctx, licenseID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1173,6 +1217,16 @@ func (s *ReleaseService) FeedCutoffForToken(ctx context.Context, licenseID, prod
 		}
 		return nil, apperr.Internal(err)
 	}
+	defer func() {
+		outcome, reason := model.IPOutcomeAllowed, ""
+		if err != nil {
+			outcome, reason = model.IPOutcomeFailed, auditAppErrorCode(err)
+		}
+		recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionFeed,
+			IPAddress: ip, PeerIP: peer,
+		}, outcome, reason)
+	}()
 	if lic.ProductID != productID ||
 		lic.Product == nil || !model.ProductSupports(lic.Product.Type, model.CapReleases) ||
 		!IsLicenseUsable(lic) {

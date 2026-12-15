@@ -65,6 +65,7 @@ type ActivateInput struct {
 	Label          string
 	Nonce          string
 	IPAddress      string
+	PeerIP         string
 	// ProductID: optional tenant scope. When non-empty the lookup
 	// rejects licenses that don't belong to it. Public SDK endpoints
 	// pass empty (license_key alone identifies tenant); server-to-server
@@ -149,7 +150,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 			LicenseID: lic.ID, ActivationID: existing.ID, DeviceSeatID: existing.DeviceSeatID,
 			DeviceRef: ipDeviceRef(existing.IdentifierType, existing.Identifier),
 			Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
-			IPAddress: in.IPAddress, RecordEvent: false,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: false,
 		})
 		middleware.LicenseActivations.WithLabelValues(lic.ProductID, "already_activated").Inc()
 		token, _, err := s.signToken(ctx, lic, in.Identifier, in.Nonce)
@@ -194,7 +195,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 				LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
 				DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
 				Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
-				IPAddress: in.IPAddress, RecordEvent: false,
+				IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: false,
 			})
 			if errors.Is(err, store.ErrDeviceMoved) {
 				s.store.Audit(ctx, &model.AuditLog{
@@ -244,7 +245,7 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
 		DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
 		Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
-		IPAddress: in.IPAddress, RecordEvent: true,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: true,
 	})
 	s.store.Audit(ctx, &model.AuditLog{
 		Entity: "license", EntityID: lic.ID, Action: "activated",
@@ -316,6 +317,7 @@ type VerifyInput struct {
 	Nonce      string
 	ProductID  string
 	IPAddress  string
+	PeerIP     string
 }
 
 type VerifyResult struct {
@@ -416,7 +418,7 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
 		DeviceRef: ipDeviceRef(act.IdentifierType, act.Identifier),
 		Action:    model.IPActionVerify, Outcome: model.IPOutcomeAllowed,
-		IPAddress: in.IPAddress, RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
 	})
 
 	planName := ""
@@ -467,6 +469,7 @@ type DeactivateInput struct {
 	Identifier string
 	ProductID  string
 	IPAddress  string
+	PeerIP     string
 }
 
 func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) error {
@@ -528,7 +531,7 @@ func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) err
 		LicenseID: lic.ID, DeviceSeatID: act.DeviceSeatID,
 		DeviceRef: ipDeviceRef(act.IdentifierType, act.Identifier),
 		Action:    model.IPActionDeactivate, Outcome: model.IPOutcomeAllowed,
-		IPAddress: in.IPAddress, RecordEvent: true,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: true,
 	})
 	s.store.Audit(ctx, &model.AuditLog{
 		Entity: "license", EntityID: lic.ID, Action: "deactivated",

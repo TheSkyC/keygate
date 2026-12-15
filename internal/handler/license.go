@@ -8,10 +8,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/service"
 	"github.com/tabloy/keygate/pkg/apperr"
 	"github.com/tabloy/keygate/pkg/response"
 )
+
+// peerIP returns the direct TCP peer address, stripped of its port.
+// It is recorded separately from c.ClientIP() so an administrator can
+// spot a reverse proxy that is not preserving the client address.
+func peerIP(c *gin.Context) string {
+	return ippolicy.PeerIP(c.Request.RemoteAddr)
+}
 
 const (
 	maxIdentifierLen = 256
@@ -112,6 +120,7 @@ func (h *LicenseHandler) Activate(c *gin.Context) {
 		Label:          req.Label,
 		Nonce:          req.Nonce,
 		IPAddress:      c.ClientIP(),
+		PeerIP:         peerIP(c),
 		ProductID:      str(productID),
 	})
 	if err != nil {
@@ -146,6 +155,7 @@ func (h *LicenseHandler) Verify(c *gin.Context) {
 		Nonce:      req.Nonce,
 		ProductID:  str(productID),
 		IPAddress:  c.ClientIP(),
+		PeerIP:     peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)
@@ -174,6 +184,7 @@ func (h *LicenseHandler) Deactivate(c *gin.Context) {
 		Identifier: req.Identifier,
 		ProductID:  str(productID),
 		IPAddress:  c.ClientIP(),
+		PeerIP:     peerIP(c),
 	})
 	if err != nil {
 		writeAppErr(c, err)
