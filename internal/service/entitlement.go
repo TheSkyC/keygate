@@ -57,6 +57,12 @@ func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (out *Che
 	if err != nil {
 		return nil, err
 	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionEntitlement,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+	}); err != nil {
+		return nil, err
+	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
 		if err != nil {

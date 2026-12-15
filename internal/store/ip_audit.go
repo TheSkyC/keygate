@@ -22,6 +22,9 @@ var (
 	// ErrIPAllowlistInvalidCIDR means the supplied address/network cannot
 	// be represented as an IPv4 or IPv6 CIDR.
 	ErrIPAllowlistInvalidCIDR = errors.New("invalid IP allowlist CIDR")
+	// ErrIPAllowlistExists means the normalized CIDR is already on this
+	// license's allowlist.
+	ErrIPAllowlistExists = errors.New("IP allowlist entry already exists")
 )
 
 // LicenseIPPolicy is the complete admin view of a license's IP policy:
@@ -82,7 +85,7 @@ func (s *Store) GetLicenseIPPolicy(ctx context.Context, licenseID string) (*Lice
 		return nil, err
 	}
 
-	var allowlist []*model.LicenseIPAllowlist
+	allowlist := make([]*model.LicenseIPAllowlist, 0)
 	if err := s.DB.NewSelect().Model(&allowlist).
 		Where("license_id = ?", licenseID).
 		OrderExpr("created_at ASC, id ASC").
@@ -179,8 +182,8 @@ func (s *Store) UpdateLicenseIPPolicy(ctx context.Context, licenseID string, whi
 }
 
 // AddLicenseIPAllowlist inserts a normalized CIDR under the license
-// row lock. A duplicate CIDR returns the unique-violation error so the
-// handler can answer 409 rather than 500.
+// row lock. The lock serializes duplicates and concurrent enable/delete
+// operations on the same license's whitelist.
 func (s *Store) AddLicenseIPAllowlist(ctx context.Context, licenseID, cidr, note, createdBy string) (*model.LicenseIPAllowlist, error) {
 	normalized, err := ippolicy.NormalizePrefix(cidr)
 	if err != nil {
@@ -196,6 +199,17 @@ func (s *Store) AddLicenseIPAllowlist(ctx context.Context, licenseID, cidr, note
 	var locked string
 	if err := tx.NewRaw("SELECT id FROM licenses WHERE id = ? FOR UPDATE", licenseID).Scan(ctx, &locked); err != nil {
 		return nil, err
+	}
+	var exists bool
+	if err := tx.NewRaw(`
+		SELECT EXISTS (
+			SELECT 1 FROM license_ip_allowlist
+			 WHERE license_id = ? AND cidr = ?
+		)`, licenseID, cidr).Scan(ctx, &exists); err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, ErrIPAllowlistExists
 	}
 	entry := &model.LicenseIPAllowlist{
 		ID:        newID(),

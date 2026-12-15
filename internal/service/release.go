@@ -912,6 +912,12 @@ func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput)
 	if err != nil {
 		return nil, err
 	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionDownload,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+	}); err != nil {
+		return nil, err
+	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
 		if err != nil {
@@ -1173,6 +1179,12 @@ func (s *ReleaseService) FeedCutoffWithIP(ctx context.Context, licenseKey, produ
 	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapReleases, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionFeed,
+		IPAddress: ip, PeerIP: peer,
+	}); err != nil {
 		return nil, err
 	}
 	defer func() {

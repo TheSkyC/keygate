@@ -39,6 +39,9 @@ func TestLicenseIPPolicyAllowlistAndUsage(t *testing.T) {
 	if v4.CIDR != "203.0.113.0/24" {
 		t.Fatalf("normalized IPv4 CIDR = %q", v4.CIDR)
 	}
+	if _, err := s.AddLicenseIPAllowlist(ctx, lic.ID, "203.0.113.9/24", "", ""); !errors.Is(err, store.ErrIPAllowlistExists) {
+		t.Fatalf("duplicate allowlist err = %v, want ErrIPAllowlistExists", err)
+	}
 	v6, err := s.AddLicenseIPAllowlist(ctx, lic.ID, "2001:DB8::1", "host", "admin")
 	if err != nil {
 		t.Fatalf("add IPv6 allowlist: %v", err)

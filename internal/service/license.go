@@ -133,6 +133,13 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	if err := refuseFloating(lic); err != nil {
 		return nil, err
 	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionActivate,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
+	}); err != nil {
+		return nil, err
+	}
 
 	if lic.UsesDeviceSeats() {
 		return s.activateDeviceSeat(ctx, lic, in)
@@ -389,6 +396,13 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 	}
 
 	if err := refuseFloating(lic); err != nil {
+		return nil, err
+	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionVerify,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		DeviceRef: model.DeviceSeatReference(in.Identifier),
+	}); err != nil {
 		return nil, err
 	}
 

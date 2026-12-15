@@ -104,6 +104,12 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (ou
 	if err != nil {
 		return nil, err
 	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionUsage,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+	}); err != nil {
+		return nil, err
+	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
 		if err != nil {
@@ -262,6 +268,12 @@ func (s *UsageService) GetQuotaStatusWithIP(ctx context.Context, licenseKey, fea
 	}
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, "", true)
 	if err != nil {
+		return nil, err
+	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionUsageStatus,
+		IPAddress: ip, PeerIP: peer,
+	}); err != nil {
 		return nil, err
 	}
 	defer func() {

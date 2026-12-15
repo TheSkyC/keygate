@@ -68,3 +68,35 @@ func recordLicenseIPDecision(ctx context.Context, st *store.Store, logger *slog.
 	in.ReasonCode = reason
 	recordLicenseIP(ctx, st, logger, in)
 }
+
+// enforceLicenseIPPolicy applies a license's allowlist to one public SDK
+// use. A disabled allowlist never blocks. An enabled allowlist fails
+// closed when the client address is unavailable or has no matching
+// prefix, and records the denial without disclosing the configured CIDRs
+// in the returned error.
+func enforceLicenseIPPolicy(ctx context.Context, st *store.Store, logger *slog.Logger, lic *model.License, in store.LicenseIPUsageInput) error {
+	if lic == nil || !lic.IPWhitelistEnabled {
+		return nil
+	}
+	ip, ok := ippolicy.Normalize(in.IPAddress)
+	if !ok {
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("license IP policy could not determine client address",
+			"license_id", lic.ID, "action", in.Action)
+		return apperr.New(403, "IP_UNAVAILABLE", "client IP address is unavailable")
+	}
+	in.LicenseID = lic.ID
+	in.IPAddress = ip
+	allowed, err := st.LicenseIPAllowed(ctx, lic.ID, ip)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	if allowed {
+		return nil
+	}
+	in.RecordEvent = true
+	recordLicenseIPDecision(ctx, st, logger, in, model.IPOutcomeBlocked, "IP_NOT_ALLOWED")
+	return apperr.New(403, "IP_NOT_ALLOWED", "current IP address is not allowed for this license")
+}

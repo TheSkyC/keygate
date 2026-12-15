@@ -63,6 +63,12 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (out *
 		}
 		return nil, err
 	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionFloatingCheckout,
+		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+	}); err != nil {
+		return nil, err
+	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
 		if err != nil {
@@ -178,6 +184,12 @@ func (s *FloatingService) HeartbeatWithIP(ctx context.Context, licenseKey, ident
 	// It ends at its expiry; the machine activates instead.
 	if lic.Plan == nil || lic.Plan.LicenseModel != "floating" {
 		return nil, licenseNotFound()
+	}
+	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, Action: model.IPActionFloatingHeartbeat,
+		IPAddress: ip, PeerIP: peer,
+	}); err != nil {
+		return nil, err
 	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
