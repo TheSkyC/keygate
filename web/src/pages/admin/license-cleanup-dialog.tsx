@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, ChevronLeft, RefreshCw, Trash2 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { CopyableId } from "@/components/copyable-id"
 import { PlanSelect } from "@/components/plan-select"
 import { ProductSelect } from "@/components/product-select"
@@ -233,6 +233,8 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
   const [reason, setReason] = useState("")
   const [operationError, setOperationError] = useState("")
   const [result, setResult] = useState<LicenseCleanupBulkResult | null>(null)
+  const previewSectionRef = useRef<HTMLElement>(null)
+  const previewScrollPendingRef = useRef(false)
 
   const signature = licenseCleanupDraftSignature(draft)
   const draftDirty = appliedSignature !== null && appliedSignature !== signature
@@ -273,6 +275,16 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
     const totalPages = Math.max(1, Math.ceil(preview.total / PREVIEW_PAGE_SIZE))
     if (page >= totalPages) setPage(totalPages - 1)
   }, [page, preview])
+
+  useEffect(() => {
+    if (step !== "filters" || !previewScrollPendingRef.current || isFetching) return
+    if (!preview && !previewError) return
+    previewScrollPendingRef.current = false
+    const frame = window.requestAnimationFrame(() => {
+      previewSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [isFetching, preview, previewError, step])
 
   const selectedIds = Object.keys(selectedSeats)
   const selectedCount = selectAllEligible ? (preview?.eligible ?? 0) : selectedIds.length
@@ -320,6 +332,7 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
     setPreviewAttempted(true)
     if (filterProblem || !filterBuild.filter) return
 
+    previewScrollPendingRef.current = true
     clearSelection()
     setOperationError("")
     setPage(0)
@@ -401,6 +414,7 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
 
   function beginConfirm() {
     if (!canOpenConfirm || !preview || !appliedFilter) return
+    previewScrollPendingRef.current = false
     setConfirmation({
       filter: appliedFilter,
       mode: selectAllEligible ? "all" : "selected",
@@ -417,6 +431,7 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
 
   function backToFilters() {
     if (cleanupMut.isPending) return
+    previewScrollPendingRef.current = false
     setConfirmation(null)
     setOperationError("")
     setStep("filters")
@@ -705,7 +720,7 @@ export function LicenseCleanupDialog({ initialProductId, onClose }: { initialPro
                 </div>
               </section>
 
-              <section className="space-y-3">
+              <section ref={previewSectionRef} className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold">{t("licenses.cleanupPreviewTitle")}</h2>
                   {preview && !previewError && (
