@@ -411,7 +411,7 @@ type License struct {
 	// PayPalSubscriptionID is legacy payment linkage kept for installations
 	// that still carry PayPal rows. It is never exposed and, like Stripe's
 	// subscription id, protects a license from destructive cleanup.
-	PayPalSubscriptionID string `bun:",nullzero" json:"-"`
+	PayPalSubscriptionID string `bun:"paypal_subscription_id,nullzero" json:"-"`
 	// StripeSyncedAt is the newest read of the Stripe subscription whose
 	// answer has been applied to this licence (see
 	// store.UpdateLicenseFromSubscriptionRead); an older one is refused.
