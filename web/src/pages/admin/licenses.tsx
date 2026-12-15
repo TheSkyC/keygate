@@ -76,10 +76,14 @@ import {
   type License,
   type LicenseBatchCreateRequest,
   type LicenseBatchResult,
+  type LicenseIPAction,
+  type LicenseIPEvent,
+  type LicenseIPOutcome,
+  type LicenseIPPolicy,
   type Plan,
   type UsageCounter,
 } from "@/lib/api"
-import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
+import { cn, formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
 import { LicenseCleanupDialog } from "./license-cleanup-dialog"
 import { cleanupReasonLabel } from "./license-cleanup-utils"
 import { DeleteLicenseDialog, type LicenseDeleteTarget } from "./license-delete-dialog"
@@ -223,6 +227,105 @@ function formatRemainingTime(seconds: number, locale: string): string {
   if (seconds >= 86400) return rtf.format(-Math.floor(seconds / 86400), "day")
   if (seconds >= 3600) return rtf.format(-Math.floor(seconds / 3600), "hour")
   return rtf.format(-Math.max(1, Math.ceil(seconds / 60)), "minute")
+}
+
+const IP_ACTIONS: LicenseIPAction[] = [
+  "activate",
+  "verify",
+  "deactivate",
+  "usage",
+  "usage_status",
+  "entitlement",
+  "floating_checkout",
+  "floating_heartbeat",
+  "floating_checkin",
+  "download",
+  "feed",
+]
+
+const IP_OUTCOMES: LicenseIPOutcome[] = ["allowed", "blocked", "failed"]
+
+type Translate = (key: TranslationKeys, params?: Record<string, string | number>) => string
+
+function ipActionLabel(action: string, t: Translate): string {
+  if ((IP_ACTIONS as string[]).includes(action)) {
+    return t(`licenses.ipAction.${action}` as TranslationKeys)
+  }
+  return action || "-"
+}
+
+function ipOutcomeLabel(outcome: string, t: Translate): string {
+  if ((IP_OUTCOMES as string[]).includes(outcome)) {
+    return t(`licenses.ipOutcome.${outcome}` as TranslationKeys)
+  }
+  return outcome || "-"
+}
+
+function ipOutcomeColor(outcome: string): string {
+  if (outcome === "allowed") return "bg-emerald-100 text-emerald-800"
+  if (outcome === "blocked") return "bg-red-100 text-red-800"
+  if (outcome === "failed") return "bg-orange-100 text-orange-800"
+  return "bg-muted text-muted-foreground"
+}
+
+function ipPolicyErrorMessage(error: Error, t: Translate): string {
+  switch (errorCode(error)) {
+    case "IP_ALLOWLIST_INVALID_CIDR":
+      return t("licenses.ipAllowlistInvalid")
+    case "IP_ALLOWLIST_CONFLICT":
+      return t("licenses.ipAllowlistConflict")
+    case "IP_ALLOWLIST_EMPTY":
+      return t("licenses.ipAllowlistEmptyError")
+    default:
+      return error.message
+  }
+}
+
+function ipActivityErrorMessage(error: Error, t: Translate): string {
+  switch (errorCode(error)) {
+    case "INVALID_IP":
+      return t("licenses.ipActivityInvalidIp")
+    case "INVALID_TIME":
+      return t("licenses.ipActivityInvalidTime")
+    case "INVALID_TIME_RANGE":
+      return t("licenses.ipActivityInvalidRange")
+    default:
+      return error.message
+  }
+}
+
+function PolicySwitch({
+  checked,
+  onChange,
+  disabled,
+  label,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  disabled?: boolean
+  label: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+        checked ? "bg-primary" : "bg-muted-foreground/30",
+      )}
+    >
+      <span
+        className={cn(
+          "inline-block h-5 w-5 rounded-full bg-background shadow transition-transform",
+          checked ? "translate-x-5" : "translate-x-0.5",
+        )}
+      />
+    </button>
+  )
 }
 
 export default function LicensesPage() {
@@ -1166,10 +1269,10 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={onClose}>
-      {/* One frame for all three tabs. Sizing to the open tab made the
-          overlay jump between Info (long) and Usage/Seats (short), and
-          put the scrollbar on the whole dialog including its header. */}
-      <DialogContent className="flex h-[85vh] max-w-2xl flex-col overflow-hidden">
+      {/* One frame for every tab. Sizing to the open tab made the
+          overlay jump between long and short content, and put the
+          scrollbar on the whole dialog including its header. */}
+      <DialogContent className="flex h-[85vh] max-w-4xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("licenses.detail")}</DialogTitle>
           <DialogDescription>{lic?.email}</DialogDescription>
@@ -1196,6 +1299,8 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
               {lic.activation_term_scope === "device" && (
                 <TabsTrigger value="device-seats">{t("licenses.deviceSeats")}</TabsTrigger>
               )}
+              <TabsTrigger value="ip-policy">{t("licenses.ipPolicy")}</TabsTrigger>
+              <TabsTrigger value="ip-activity">{t("licenses.ipActivity")}</TabsTrigger>
               <TabsTrigger value="seats">{t("licenses.seats")}</TabsTrigger>
             </TabsList>
 
@@ -1720,6 +1825,13 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <DeviceSeatsTab licenseId={id} />
               </TabsContent>
             )}
+
+            <TabsContent value="ip-policy" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
+              <LicenseIPTab licenseId={id} deviceSeatScope={lic.activation_term_scope === "device"} />
+            </TabsContent>
+            <TabsContent value="ip-activity" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
+              <LicenseIPActivityTab licenseId={id} />
+            </TabsContent>
 
             <TabsContent value="seats" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
               <SeatsTab
@@ -2335,6 +2447,640 @@ function SeatsTab({
   )
 }
 
+// LicenseIPTab configures the admin-only IP policy for one license. The
+// allowlist is edited entry by entry so every change is immediately
+// effective and audited server-side.
+function LicenseIPTab({ licenseId, deviceSeatScope }: { licenseId: string; deviceSeatScope: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const {
+    data: policy,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ["admin", "license-ip-policy", licenseId],
+    queryFn: () => admin.getLicenseIPPolicy(licenseId),
+  })
+  const [cidr, setCidr] = useState("")
+  const [note, setNote] = useState("")
+  const [formError, setFormError] = useState("")
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["admin", "license-ip-policy", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "license-ip-activity", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "license-device-seats", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "license", licenseId] })
+  }
+
+  const policyMut = useMutation({
+    mutationFn: (data: Partial<Pick<LicenseIPPolicy, "ip_whitelist_enabled" | "device_seat_ip_limit_enabled">>) =>
+      admin.updateLicenseIPPolicy(licenseId, data),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      showToast(t("licenses.ipPolicyUpdated"), "success")
+    },
+    onError: (e: Error) => showToast(ipPolicyErrorMessage(e, t), "error"),
+  })
+
+  const addMut = useMutation({
+    mutationFn: (data: { cidr: string; note?: string }) => admin.addLicenseIPAllowlist(licenseId, data),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      setCidr("")
+      setNote("")
+      setFormError("")
+      refresh()
+      showToast(t("licenses.ipAllowlistAdded"), "success")
+    },
+    onError: (e: Error) => setFormError(ipPolicyErrorMessage(e, t)),
+  })
+
+  const deleteMut = useMutation({
+    mutationFn: (entryId: string) => admin.deleteLicenseIPAllowlist(licenseId, entryId),
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      refresh()
+      showToast(t("licenses.ipAllowlistRemoved"), "success")
+    },
+    onError: (e: Error) => showToast(ipPolicyErrorMessage(e, t), "error"),
+  })
+
+  const toggleWhitelist = (next: boolean) => {
+    if (next && (policy?.allowlist.length ?? 0) === 0) {
+      showToast(t("licenses.ipAllowlistNeedOne"), "error")
+      return
+    }
+    setFormError("")
+    policyMut.mutate({ ip_whitelist_enabled: next })
+  }
+
+  const submitAllowlist = () => {
+    if (addMut.isPending) return
+    if (!cidr.trim()) {
+      setFormError(t("licenses.ipAllowlistInvalid"))
+      return
+    }
+    setFormError("")
+    addMut.mutate({ cidr: cidr.trim(), note: note.trim() || undefined })
+  }
+
+  const removeAllowlist = (entryId: string) => {
+    if (policy?.ip_whitelist_enabled && policy.allowlist.length <= 1) {
+      showToast(t("licenses.ipAllowlistLastEntry"), "error")
+      return
+    }
+    deleteMut.mutate(entryId)
+  }
+
+  if (isLoading && !policy) return <div className="h-32 animate-pulse rounded-lg bg-muted" />
+  if (error && !policy) {
+    return (
+      <div role="alert" className="space-y-3 py-4">
+        <p className="text-sm text-destructive">{error.message}</p>
+        <Button variant="outline" onClick={() => refetch()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          {t("common.retry")}
+        </Button>
+      </div>
+    )
+  }
+  if (!policy) return null
+
+  return (
+    <div className="space-y-5 pt-2">
+      <div className="space-y-1">
+        <h3 className="font-semibold">{t("licenses.ipPolicy")}</h3>
+        <p className="text-xs text-muted-foreground">{t("licenses.ipPolicyHint")}</p>
+      </div>
+
+      <Card>
+        <CardContent className="space-y-4 p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium">{t("licenses.ipWhitelist")}</p>
+              <p className="text-xs text-muted-foreground">{t("licenses.ipWhitelistDesc")}</p>
+            </div>
+            <PolicySwitch
+              checked={policy.ip_whitelist_enabled}
+              onChange={toggleWhitelist}
+              disabled={policyMut.isPending}
+              label={t("licenses.ipWhitelist")}
+            />
+          </div>
+
+          <Separator />
+
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <p className="text-sm font-medium">{t("licenses.ipAllowlist")}</p>
+              <p className="text-xs text-muted-foreground">{t("licenses.ipAllowlistHint")}</p>
+            </div>
+            <form
+              className="flex flex-col gap-2 sm:flex-row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                submitAllowlist()
+              }}
+            >
+              <Input
+                aria-label={t("licenses.ipAllowlist")}
+                placeholder={t("licenses.ipAllowlistPlaceholder")}
+                value={cidr}
+                maxLength={128}
+                onChange={(e) => setCidr(e.target.value)}
+              />
+              <Input
+                aria-label={t("licenses.ipAllowlistNote")}
+                placeholder={t("licenses.ipAllowlistNotePlaceholder")}
+                value={note}
+                maxLength={500}
+                onChange={(e) => setNote(e.target.value)}
+              />
+              <Button type="submit" disabled={addMut.isPending || !cidr.trim()}>
+                <Plus className="h-3.5 w-3.5" />
+                {t("licenses.ipAllowlistAdd")}
+              </Button>
+            </form>
+            {formError && (
+              <p role="alert" className="text-xs text-destructive">
+                {formError}
+              </p>
+            )}
+            {policy.allowlist.length === 0 ? (
+              <p className="py-2 text-sm text-muted-foreground">{t("licenses.ipAllowlistEmpty")}</p>
+            ) : (
+              <DataTable>
+                <DataTableHeader>
+                  <DataTableRow>
+                    <DataTableHead>{t("licenses.ipAllowlistCIDR")}</DataTableHead>
+                    <DataTableHead>{t("licenses.ipAllowlistNote")}</DataTableHead>
+                    <DataTableHead>{t("licenses.ipAllowlistAddedAt")}</DataTableHead>
+                    <DataTableHead className="w-12" />
+                  </DataTableRow>
+                </DataTableHeader>
+                <DataTableBody>
+                  {policy.allowlist.map((entry) => (
+                    <DataTableRow key={entry.id}>
+                      <DataTableCell>
+                        <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{entry.cidr}</code>
+                      </DataTableCell>
+                      <DataTableCell className="text-xs text-muted-foreground">{entry.note || "-"}</DataTableCell>
+                      <DataTableCell className="text-xs text-muted-foreground">
+                        {formatDate(entry.created_at)}
+                      </DataTableCell>
+                      <DataTableCell>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-destructive"
+                          title={t("licenses.ipAllowlistDelete")}
+                          aria-label={t("licenses.ipAllowlistDelete")}
+                          disabled={deleteMut.isPending}
+                          onClick={() => removeAllowlist(entry.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </DataTableCell>
+                    </DataTableRow>
+                  ))}
+                </DataTableBody>
+              </DataTable>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {deviceSeatScope ? (
+        <Card>
+          <CardContent className="space-y-4 p-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium">{t("licenses.deviceSeatIPLimit")}</p>
+                <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatIPLimitDesc")}</p>
+              </div>
+              <PolicySwitch
+                checked={policy.device_seat_ip_limit_enabled}
+                onChange={(next) => policyMut.mutate({ device_seat_ip_limit_enabled: next })}
+                disabled={policyMut.isPending}
+                label={t("licenses.deviceSeatIPLimit")}
+              />
+            </div>
+
+            <div className="space-y-1 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
+              <p>{t("licenses.deviceSeatIPLimitReality")}</p>
+              <p>{t("licenses.ipPolicyRealtimeNote")}</p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Badge variant="secondary">
+                {t("licenses.deviceSeatIPConflictsBadge", { count: policy.device_seat_ip_conflicts })}
+              </Badge>
+              <Badge variant="secondary">
+                {t("licenses.deviceSeatsMissingClaimIPBadge", {
+                  count: policy.device_seats_missing_claim_ip,
+                })}
+              </Badge>
+            </div>
+
+            {policy.device_seat_ip_conflicts > 0 && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">{t("licenses.deviceSeatIPConflictWarning")}</p>
+            )}
+            {policy.device_seats_missing_claim_ip > 0 && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">{t("licenses.deviceSeatIPMissingWarning")}</p>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatIPNotApplicable")}</p>
+      )}
+    </div>
+  )
+}
+
+type EventActionFilter = LicenseIPAction | ""
+type EventOutcomeFilter = LicenseIPOutcome | ""
+
+interface EventFilters {
+  ip: string
+  action: EventActionFilter
+  outcome: EventOutcomeFilter
+  from: string
+  to: string
+}
+
+const EMPTY_EVENT_FILTERS: EventFilters = { ip: "", action: "", outcome: "", from: "", to: "" }
+
+function shortRef(value: string): string {
+  return value.length > 8 ? value.slice(0, 8) : value
+}
+
+// LicenseIPActivityTab shows the per-IP aggregate and the sampled detail
+// events behind it. IP history is deliberately admin-only.
+function LicenseIPActivityTab({ licenseId }: { licenseId: string }) {
+  const { t } = useI18n()
+  const summaryPg = useServerPagination(20, [])
+  const summaryQuery = useQuery({
+    queryKey: ["admin", "license-ip-activity", licenseId, summaryPg.page, summaryPg.pageSize],
+    queryFn: () => admin.getLicenseIPActivity(licenseId, summaryPg.params),
+  })
+  const {
+    items: activity,
+    total: summaryTotal,
+    totalPages: summaryTotalPages,
+  } = summaryPg.from(summaryQuery.data, summaryQuery.data?.items)
+
+  const [eventInputs, setEventInputs] = useState<EventFilters>(EMPTY_EVENT_FILTERS)
+  const [eventFilters, setEventFilters] = useState<EventFilters>(EMPTY_EVENT_FILTERS)
+  const [eventError, setEventError] = useState("")
+  const eventsPg = useServerPagination(20, [eventFilters])
+  const eventsQuery = useQuery({
+    queryKey: [
+      "admin",
+      "license-ip-events",
+      licenseId,
+      eventFilters.ip,
+      eventFilters.action,
+      eventFilters.outcome,
+      eventFilters.from,
+      eventFilters.to,
+      eventsPg.page,
+      eventsPg.pageSize,
+    ],
+    queryFn: () =>
+      admin.listLicenseIPEvents(licenseId, {
+        ...eventsPg.params,
+        ip: eventFilters.ip || undefined,
+        action: eventFilters.action || undefined,
+        outcome: eventFilters.outcome || undefined,
+        from: eventFilters.from || undefined,
+        to: eventFilters.to || undefined,
+      }),
+  })
+  const {
+    items: events,
+    total: eventsTotal,
+    totalPages: eventsTotalPages,
+  } = eventsPg.from(eventsQuery.data, eventsQuery.data?.items)
+
+  const applyEventFilters = () => {
+    const from = eventInputs.from ? new Date(eventInputs.from) : null
+    const to = eventInputs.to ? new Date(eventInputs.to) : null
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) {
+      setEventError(t("licenses.ipActivityInvalidTime"))
+      return
+    }
+    if (from && to && from.getTime() >= to.getTime()) {
+      setEventError(t("licenses.ipActivityInvalidRange"))
+      return
+    }
+    setEventError("")
+    setEventFilters({
+      ip: eventInputs.ip.trim(),
+      action: eventInputs.action,
+      outcome: eventInputs.outcome,
+      from: from ? from.toISOString() : "",
+      to: to ? to.toISOString() : "",
+    })
+  }
+
+  const clearEventFilters = () => {
+    setEventInputs(EMPTY_EVENT_FILTERS)
+    setEventFilters(EMPTY_EVENT_FILTERS)
+    setEventError("")
+  }
+
+  const viewEventsFor = (ip: string) => {
+    const next: EventFilters = { ...EMPTY_EVENT_FILTERS, ip }
+    setEventInputs(next)
+    setEventFilters(next)
+    setEventError("")
+  }
+
+  const summaryError = summaryQuery.error ? ipActivityErrorMessage(summaryQuery.error, t) : ""
+  const eventsError = eventsQuery.error ? ipActivityErrorMessage(eventsQuery.error, t) : ""
+
+  return (
+    <div className="space-y-5 pt-2">
+      <div className="space-y-1">
+        <h3 className="font-semibold">{t("licenses.ipActivity")}</h3>
+        <p className="text-xs text-muted-foreground">{t("licenses.ipActivityHint")}</p>
+      </div>
+
+      <section className="space-y-2">
+        <h4 className="text-sm font-semibold">{t("licenses.ipActivitySummary")}</h4>
+        {summaryQuery.isLoading && !summaryQuery.data ? (
+          <div className="h-28 animate-pulse rounded-lg bg-muted" />
+        ) : summaryError && !summaryQuery.data ? (
+          <div role="alert" className="space-y-2 rounded-md border p-3">
+            <p className="text-sm text-destructive">{summaryError}</p>
+            <Button size="sm" variant="outline" onClick={() => summaryQuery.refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : activity.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("licenses.ipActivityEmpty")}</p>
+        ) : (
+          <>
+            <DataTable>
+              <DataTableHeader>
+                <DataTableRow>
+                  <DataTableHead>{t("licenses.ipActivityIp")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityFirstSeen")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityLastSeen")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityUses")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityBlocked")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityLastActivity")}</DataTableHead>
+                  <DataTableHead className="w-24" />
+                </DataTableRow>
+              </DataTableHeader>
+              <DataTableBody>
+                {activity.map((row) => (
+                  <DataTableRow key={row.ip_address}>
+                    <DataTableCell className="font-mono text-xs">{row.ip_address}</DataTableCell>
+                    <DataTableCell className="text-xs text-muted-foreground">
+                      {formatDate(row.first_seen_at)}
+                    </DataTableCell>
+                    <DataTableCell className="text-xs text-muted-foreground">
+                      {formatDate(row.last_seen_at)}
+                    </DataTableCell>
+                    <DataTableCell>{row.use_count}</DataTableCell>
+                    <DataTableCell>{row.blocked_count}</DataTableCell>
+                    <DataTableCell>
+                      <div className="space-y-1">
+                        <div className="text-xs">{ipActionLabel(row.last_action, t)}</div>
+                        <Badge className={ipOutcomeColor(row.last_outcome)}>
+                          {ipOutcomeLabel(row.last_outcome, t)}
+                        </Badge>
+                      </div>
+                    </DataTableCell>
+                    <DataTableCell>
+                      <Button type="button" size="sm" variant="outline" onClick={() => viewEventsFor(row.ip_address)}>
+                        {t("licenses.ipActivityViewEvents")}
+                      </Button>
+                    </DataTableCell>
+                  </DataTableRow>
+                ))}
+              </DataTableBody>
+            </DataTable>
+            {summaryTotal > 0 && (
+              <DataTablePagination
+                page={summaryPg.page}
+                totalPages={summaryTotalPages}
+                total={summaryTotal}
+                pageSize={summaryPg.pageSize}
+                onPageChange={summaryPg.setPage}
+                onPageSizeChange={summaryPg.setPageSize}
+              />
+            )}
+          </>
+        )}
+      </section>
+
+      <Separator />
+
+      <section className="space-y-3">
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold">{t("licenses.ipActivityEvents")}</h4>
+          <p className="text-xs text-muted-foreground">{t("licenses.ipActivityFilterHint")}</p>
+        </div>
+
+        <form
+          className="space-y-3 rounded-md border bg-muted/20 p-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            applyEventFilters()
+          }}
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="space-y-1">
+              <Label htmlFor="ip-event-filter-ip">{t("licenses.ipActivityFilterIp")}</Label>
+              <Input
+                id="ip-event-filter-ip"
+                placeholder="203.0.113.10"
+                value={eventInputs.ip}
+                onChange={(e) => setEventInputs((current) => ({ ...current, ip: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ip-event-filter-action">{t("licenses.ipActivityFilterAction")}</Label>
+              <Select
+                value={eventInputs.action || "all"}
+                onValueChange={(value) =>
+                  setEventInputs((current) => ({
+                    ...current,
+                    action: value === "all" ? "" : (value as EventActionFilter),
+                  }))
+                }
+              >
+                <SelectTrigger id="ip-event-filter-action" aria-label={t("licenses.ipActivityFilterAction")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("common.all")}</SelectItem>
+                  {IP_ACTIONS.map((action) => (
+                    <SelectItem key={action} value={action}>
+                      {ipActionLabel(action, t)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ip-event-filter-outcome">{t("licenses.ipActivityFilterOutcome")}</Label>
+              <Select
+                value={eventInputs.outcome || "all"}
+                onValueChange={(value) =>
+                  setEventInputs((current) => ({
+                    ...current,
+                    outcome: value === "all" ? "" : (value as EventOutcomeFilter),
+                  }))
+                }
+              >
+                <SelectTrigger id="ip-event-filter-outcome" aria-label={t("licenses.ipActivityFilterOutcome")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("common.all")}</SelectItem>
+                  {IP_OUTCOMES.map((outcome) => (
+                    <SelectItem key={outcome} value={outcome}>
+                      {ipOutcomeLabel(outcome, t)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ip-event-filter-from">{t("licenses.ipActivityFilterFrom")}</Label>
+              <Input
+                id="ip-event-filter-from"
+                type="datetime-local"
+                value={eventInputs.from}
+                onChange={(e) => setEventInputs((current) => ({ ...current, from: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ip-event-filter-to">{t("licenses.ipActivityFilterTo")}</Label>
+              <Input
+                id="ip-event-filter-to"
+                type="datetime-local"
+                value={eventInputs.to}
+                onChange={(e) => setEventInputs((current) => ({ ...current, to: e.target.value }))}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm">
+              {t("common.filter")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={clearEventFilters}>
+              {t("licenses.ipActivityClearFilters")}
+            </Button>
+          </div>
+          {eventError && (
+            <p role="alert" className="text-xs text-destructive">
+              {eventError}
+            </p>
+          )}
+        </form>
+
+        {eventsQuery.isLoading && !eventsQuery.data ? (
+          <div className="h-28 animate-pulse rounded-lg bg-muted" />
+        ) : eventsError && !eventsQuery.data ? (
+          <div role="alert" className="space-y-2 rounded-md border p-3">
+            <p className="text-sm text-destructive">{eventsError}</p>
+            <Button size="sm" variant="outline" onClick={() => eventsQuery.refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : events.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("licenses.ipActivityEventsEmpty")}</p>
+        ) : (
+          <>
+            <DataTable>
+              <DataTableHeader>
+                <DataTableRow>
+                  <DataTableHead>{t("licenses.ipActivityTime")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityIp")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityAction")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityOutcome")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityReason")}</DataTableHead>
+                  <DataTableHead>{t("licenses.ipActivityReferences")}</DataTableHead>
+                </DataTableRow>
+              </DataTableHeader>
+              <DataTableBody>
+                {events.map((event: LicenseIPEvent) => (
+                  <DataTableRow key={event.id}>
+                    <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                      {formatDate(event.created_at)}
+                    </DataTableCell>
+                    <DataTableCell className="text-xs">
+                      <div className="font-mono">{event.ip_address}</div>
+                      {event.peer_ip && (
+                        <div className="text-muted-foreground">
+                          {t("licenses.ipActivityPeerIP")}: {event.peer_ip}
+                        </div>
+                      )}
+                    </DataTableCell>
+                    <DataTableCell className="text-xs">{ipActionLabel(event.action, t)}</DataTableCell>
+                    <DataTableCell>
+                      <Badge className={ipOutcomeColor(event.outcome)}>{ipOutcomeLabel(event.outcome, t)}</Badge>
+                    </DataTableCell>
+                    <DataTableCell className="text-xs">
+                      {event.reason_code ? (
+                        <code className="rounded bg-muted px-1.5 py-0.5">{event.reason_code}</code>
+                      ) : (
+                        "-"
+                      )}
+                    </DataTableCell>
+                    <DataTableCell className="space-y-1 text-xs">
+                      {event.device_ref && (
+                        <div className="break-all">
+                          <span className="text-muted-foreground">{t("licenses.ipActivityDeviceRef")}: </span>
+                          <code>{event.device_ref}</code>
+                        </div>
+                      )}
+                      {event.device_seat_id && (
+                        <div title={event.device_seat_id}>
+                          <span className="text-muted-foreground">{t("licenses.ipActivitySeatRef")}: </span>
+                          <code>{shortRef(event.device_seat_id)}</code>
+                        </div>
+                      )}
+                      {event.activation_id && (
+                        <div title={event.activation_id}>
+                          <span className="text-muted-foreground">{t("licenses.ipActivityActivationRef")}: </span>
+                          <code>{shortRef(event.activation_id)}</code>
+                        </div>
+                      )}
+                      {!event.device_ref && !event.device_seat_id && !event.activation_id && "-"}
+                    </DataTableCell>
+                  </DataTableRow>
+                ))}
+              </DataTableBody>
+            </DataTable>
+            {eventsTotal > 0 && (
+              <DataTablePagination
+                page={eventsPg.page}
+                totalPages={eventsTotalPages}
+                total={eventsTotal}
+                pageSize={eventsPg.pageSize}
+                onPageChange={eventsPg.setPage}
+                onPageSizeChange={eventsPg.setPageSize}
+              />
+            )}
+          </>
+        )}
+      </section>
+
+      <p className="text-xs text-muted-foreground">{t("licenses.ipActivityRetention")}</p>
+    </div>
+  )
+}
+
 // DeviceSeatsTab manages the durable activation slots of a shared key.
 // Unlike the member seats above, these rows never disappear: expired and
 // revoked seats keep counting toward the plan's device limit.
@@ -2355,6 +3101,7 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
   const [confirmRevoke, setConfirmRevoke] = useState<DeviceSeat | null>(null)
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["admin", "license-device-seats", licenseId] })
+    qc.invalidateQueries({ queryKey: ["admin", "license-ip-policy", licenseId] })
     qc.invalidateQueries({ queryKey: ["admin", "license", licenseId] })
     qc.invalidateQueries({ queryKey: ["admin", "licenses"] })
   }
@@ -2615,6 +3362,26 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
                     <div>
                       <dt className="text-muted-foreground">{t("licenses.deviceSeatsRemaining")}</dt>
                       <dd className="mt-0.5">{remainingLabel(seat)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsClaimIP")}</dt>
+                      <dd className="mt-0.5 font-mono text-[11px]">
+                        {seat.claim_ip ? (
+                          seat.claim_ip
+                        ) : (
+                          <span className="font-sans text-muted-foreground">
+                            {t("licenses.deviceSeatsMissingClaimIP")}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsLastIP")}</dt>
+                      <dd className="mt-0.5 font-mono text-[11px]">{seat.last_ip || "-"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{t("licenses.deviceSeatsLastSeen")}</dt>
+                      <dd className="mt-0.5">{formatDate(seat.last_seen_at)}</dd>
                     </div>
                     <div>
                       <dt className="text-muted-foreground">{t("licenses.deviceSeatsExpirySource")}</dt>

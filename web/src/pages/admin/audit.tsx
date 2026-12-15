@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { ProductSelect } from "@/components/product-select"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   DataTable,
@@ -23,16 +24,19 @@ export default function AuditPage() {
   const { t } = useI18n()
   const [entityFilter, setEntityFilter] = useState("")
   const [entityIdFilter, setEntityIdFilter] = useState("")
+  const [ipInput, setIpInput] = useState("")
+  const [ipFilter, setIpFilter] = useState("")
   const [productFilter, setProductFilter] = useState("")
   const [page, setPage] = useState(0)
   const limit = 30
 
   const { data, isLoading } = useQuery({
-    queryKey: ["admin", "audit", entityFilter, entityIdFilter, productFilter, page],
+    queryKey: ["admin", "audit", entityFilter, entityIdFilter, ipFilter, productFilter, page],
     queryFn: () =>
       admin.listAuditLogs({
         entity: entityFilter || undefined,
         entity_id: entityIdFilter || undefined,
+        ip: ipFilter.trim() || undefined,
         product_id: productFilter || undefined,
         offset: page * limit,
         limit,
@@ -89,6 +93,24 @@ export default function AuditPage() {
           }}
           className="w-full sm:w-64"
         />
+        <form
+          className="flex w-full gap-2 sm:w-auto"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setIpFilter(ipInput.trim())
+            setPage(0)
+          }}
+        >
+          <Input
+            placeholder={t("audit.filterIp")}
+            value={ipInput}
+            onChange={(e) => setIpInput(e.target.value)}
+            className="w-full sm:w-52"
+          />
+          <Button type="submit" variant="outline">
+            {t("common.filter")}
+          </Button>
+        </form>
         {/* Searched on the server: an install past the first page of
             products could otherwise never filter the log by the rest
             of them. The type still shows beside each name. */}
@@ -118,11 +140,12 @@ export default function AuditPage() {
                     <DataTableHead>{t("audit.entity")}</DataTableHead>
                     <DataTableHead>{t("audit.action")}</DataTableHead>
                     <DataTableHead>{t("audit.actor")}</DataTableHead>
+                    <DataTableHead>{t("audit.ip")}</DataTableHead>
                     <DataTableHead>{t("audit.changes")}</DataTableHead>
                   </DataTableRow>
                 </DataTableHeader>
                 <DataTableBody>
-                  {logs.length === 0 && <DataTableEmpty colSpan={5} message={t("audit.empty")} />}
+                  {logs.length === 0 && <DataTableEmpty colSpan={6} message={t("audit.empty")} />}
                   {logs.map((log) => (
                     <DataTableRow key={log.id}>
                       <DataTableCell className="text-xs text-muted-foreground whitespace-nowrap">
@@ -137,10 +160,8 @@ export default function AuditPage() {
                       <DataTableCell>
                         <Badge className={actionColor(log.action)}>{log.action}</Badge>
                       </DataTableCell>
-                      <DataTableCell className="text-muted-foreground text-xs">
-                        {log.actor_type || "-"}
-                        {log.ip_address && <span className="ml-1">({log.ip_address})</span>}
-                      </DataTableCell>
+                      <DataTableCell className="text-muted-foreground text-xs">{log.actor_type || "-"}</DataTableCell>
+                      <DataTableCell className="font-mono text-xs">{log.ip_address || "-"}</DataTableCell>
                       <DataTableCell className="text-xs text-muted-foreground max-w-xs truncate">
                         {log.changes && Object.keys(log.changes).length > 0 ? JSON.stringify(log.changes) : "-"}
                       </DataTableCell>

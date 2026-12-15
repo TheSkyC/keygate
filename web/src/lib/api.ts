@@ -594,6 +594,31 @@ export const admin = {
   restoreDeviceSeat: (licenseId: string, seatId: string, note?: string) =>
     post<DeviceSeat>(`/admin/licenses/${licenseId}/device-seats/${seatId}/restore`, note ? { note } : {}),
 
+  // IP policy and usage are admin-only. The customer portal intentionally
+  // never receives allowlist contents or IP history.
+  getLicenseIPPolicy: (id: string) => get<LicenseIPPolicy>(`/admin/licenses/${id}/ip-policy`),
+  updateLicenseIPPolicy: (
+    id: string,
+    data: Partial<Pick<LicenseIPPolicy, "ip_whitelist_enabled" | "device_seat_ip_limit_enabled">>,
+  ) => patch<LicenseIPPolicy>(`/admin/licenses/${id}/ip-policy`, data),
+  addLicenseIPAllowlist: (id: string, data: { cidr: string; note?: string }) =>
+    post<LicenseIPAllowlist>(`/admin/licenses/${id}/ip-allowlist`, data),
+  deleteLicenseIPAllowlist: (id: string, entryId: string) => del<void>(`/admin/licenses/${id}/ip-allowlist/${entryId}`),
+  getLicenseIPActivity: (id: string, params?: { ip?: string; limit?: number; offset?: number }) =>
+    get<Paged<{ items: LicenseIPActivity[] }>>(`/admin/licenses/${id}/ip-activity?${listQuery(params)}`),
+  listLicenseIPEvents: (
+    id: string,
+    params?: {
+      ip?: string
+      action?: LicenseIPAction
+      outcome?: LicenseIPOutcome
+      from?: string
+      to?: string
+      limit?: number
+      offset?: number
+    },
+  ) => get<Paged<{ items: LicenseIPEvent[] }>>(`/admin/licenses/${id}/ip-events?${listQuery(params)}`),
+
   getAnalytics: (params?: { product_id?: string; from?: string; to?: string; granularity?: string }) => {
     const q = new URLSearchParams()
     if (params?.product_id) q.set("product_id", params.product_id)
@@ -683,6 +708,7 @@ export const admin = {
     entity?: string
     entity_id?: string
     product_id?: string
+    ip?: string
     offset?: number
     limit?: number
   }) => {
@@ -690,6 +716,7 @@ export const admin = {
     if (params?.entity) q.set("entity", params.entity)
     if (params?.entity_id) q.set("entity_id", params.entity_id)
     if (params?.product_id) q.set("product_id", params.product_id)
+    if (params?.ip) q.set("ip", params.ip)
     if (params?.offset) q.set("offset", String(params.offset))
     if (params?.limit) q.set("limit", String(params.limit))
     return get<{ audit_logs: AuditLog[]; total: number }>(`/admin/audit-logs?${q}`)
@@ -1010,6 +1037,9 @@ export interface DeviceSeat {
   device_ref: string
   identifier_type: string
   device_label?: string
+  claim_ip?: string
+  last_ip?: string
+  last_seen_at?: string
   activation_term_minutes: number
   activated_at: string
   valid_until: string
@@ -1030,6 +1060,61 @@ export interface DeviceSeatSummary {
   active: number
   expired: number
   revoked: number
+}
+
+export interface LicenseIPAllowlist {
+  id: string
+  cidr: string
+  note?: string
+  created_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface LicenseIPPolicy {
+  ip_whitelist_enabled: boolean
+  device_seat_ip_limit_enabled: boolean
+  allowlist: LicenseIPAllowlist[]
+  device_seat_ip_conflicts: number
+  device_seats_missing_claim_ip: number
+}
+
+export type LicenseIPAction =
+  | "activate"
+  | "verify"
+  | "deactivate"
+  | "usage"
+  | "usage_status"
+  | "entitlement"
+  | "floating_checkout"
+  | "floating_heartbeat"
+  | "floating_checkin"
+  | "download"
+  | "feed"
+
+export type LicenseIPOutcome = "allowed" | "blocked" | "failed"
+
+export interface LicenseIPActivity {
+  ip_address: string
+  first_seen_at: string
+  last_seen_at: string
+  use_count: number
+  blocked_count: number
+  last_action: LicenseIPAction | string
+  last_outcome: LicenseIPOutcome | string
+}
+
+export interface LicenseIPEvent {
+  id: string
+  activation_id?: string
+  device_seat_id?: string
+  device_ref?: string
+  action: LicenseIPAction | string
+  outcome: LicenseIPOutcome | string
+  reason_code?: string
+  ip_address: string
+  peer_ip?: string
+  created_at: string
 }
 
 export interface LicenseBatchCreateRequest {
