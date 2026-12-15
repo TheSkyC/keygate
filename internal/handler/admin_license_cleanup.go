@@ -38,6 +38,15 @@ type licenseCleanupRequest struct {
 	Offset          int      `json:"offset"`
 }
 
+type licenseCleanupBulkRequest struct {
+	licenseCleanupRequest
+	SelectionMode  string   `json:"selection_mode"`
+	LicenseIDs     []string `json:"license_ids"`
+	SelectionToken string   `json:"selection_token"`
+	ConfirmCount   int      `json:"confirm_count"`
+	Reason         string   `json:"reason"`
+}
+
 type licenseCleanupCandidateResponse struct {
 	ID                 string                     `json:"id"`
 	ProductID          string                     `json:"product_id"`
@@ -91,6 +100,22 @@ type licenseDeletionResponse struct {
 	LicenseKeyHint      string     `json:"license_key_hint,omitempty"`
 	LicenseKeyMasked    string     `json:"license_key_masked"`
 	DeletedAt           time.Time  `json:"deleted_at"`
+}
+
+type licenseCleanupBulkSkippedResponse struct {
+	LicenseID string `json:"license_id"`
+	Reason    string `json:"reason"`
+}
+
+type licenseCleanupBulkResponse struct {
+	BatchOperationID    string                              `json:"batch_operation_id"`
+	RequestedCount      int                                 `json:"requested_count"`
+	DeletedCount        int                                 `json:"deleted_count"`
+	SkippedCount        int                                 `json:"skipped_count"`
+	ReleasedDeviceSeats int                                 `json:"released_device_seats"`
+	DeletedLicenseIDs   []string                            `json:"deleted_license_ids"`
+	SkippedItems        []licenseCleanupBulkSkippedResponse `json:"skipped_items"`
+	CompletedAt         time.Time                           `json:"completed_at"`
 }
 
 // DeleteLicense permanently deletes one server-assessed ended license and
@@ -238,6 +263,82 @@ func (h *AdminHandler) PreviewLicenseCleanup(c *gin.Context) {
 	})
 }
 
+// CleanupLicenses permanently deletes an explicitly selected subset or all
+// eligible licenses under a server-side filter. The selection token must
+// still match the previewed eligible set.
+//
+// POST /api/v1/admin/licenses/cleanup
+func (h *AdminHandler) CleanupLicenses(c *gin.Context) {
+	var req licenseCleanupBulkRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid JSON request body")
+		return
+	}
+
+	productID, ok := keyProductFilter(c, strings.TrimSpace(req.ProductID))
+	if !ok {
+		return
+	}
+	if productID == "" {
+		response.BadRequest(c, "product_id is required for license cleanup")
+		return
+	}
+
+	filter, problem := parseLicenseCleanupFilter(req.licenseCleanupRequest, productID)
+	if problem != "" {
+		response.BadRequest(c, problem)
+		return
+	}
+	filter.Limit = 0
+	filter.Offset = 0
+
+	reason := strings.TrimSpace(req.Reason)
+	if utf8.RuneCountInString(reason) > maxLicenseCleanupReasonRunes {
+		response.BadRequest(c, "reason must be at most 500 characters")
+		return
+	}
+
+	result, err := h.Store.CleanupLicenses(c, store.LicenseCleanupBulkInput{
+		Filter:         filter,
+		SelectionMode:  store.LicenseCleanupSelectionMode(strings.TrimSpace(req.SelectionMode)),
+		LicenseIDs:     req.LicenseIDs,
+		SelectionToken: strings.TrimSpace(req.SelectionToken),
+		ConfirmCount:   req.ConfirmCount,
+		Meta: store.LicenseDeletionMeta{
+			ActorType: "admin",
+			ActorID:   adminID(c),
+			IPAddress: c.ClientIP(),
+			Reason:    reason,
+		},
+	})
+	if err != nil {
+		writeLicenseCleanupError(c, err)
+		return
+	}
+
+	skipped := make([]licenseCleanupBulkSkippedResponse, 0, len(result.SkippedItems))
+	for _, item := range result.SkippedItems {
+		skipped = append(skipped, licenseCleanupBulkSkippedResponse{
+			LicenseID: item.LicenseID,
+			Reason:    item.Reason,
+		})
+	}
+	deletedIDs := result.DeletedLicenseIDs
+	if deletedIDs == nil {
+		deletedIDs = []string{}
+	}
+	response.OK(c, licenseCleanupBulkResponse{
+		BatchOperationID:    result.BatchOperationID,
+		RequestedCount:      result.RequestedCount,
+		DeletedCount:        result.DeletedCount,
+		SkippedCount:        result.SkippedCount,
+		ReleasedDeviceSeats: result.ReleasedDeviceSeats,
+		DeletedLicenseIDs:   deletedIDs,
+		SkippedItems:        skipped,
+		CompletedAt:         result.CompletedAt,
+	})
+}
+
 func parseLicenseCleanupFilter(req licenseCleanupRequest, productID string) (store.LicenseCleanupFilter, string) {
 	filter := store.LicenseCleanupFilter{
 		ProductID:       productID,
@@ -353,6 +454,22 @@ func writeLicenseCleanupError(c *gin.Context, err error) {
 		default:
 			response.Conflict(c, "LICENSE_NOT_DELETABLE", "license is not deletable", gin.H{"reason": notDeletable.Reason})
 		}
+		return
+	}
+	var scopeChanged *store.LicenseCleanupScopeChangedError
+	if errors.As(err, &scopeChanged) {
+		response.Conflict(c, "LICENSE_CLEANUP_SCOPE_CHANGED", scopeChanged.Error(), gin.H{"reason": scopeChanged.Reason})
+		return
+	}
+	var selectionErr *store.LicenseCleanupSelectionError
+	if errors.As(err, &selectionErr) {
+		response.Err(c, http.StatusBadRequest, "LICENSE_CLEANUP_SELECTION_INVALID", selectionErr.Error())
+		return
+	}
+	var limitErr *store.LicenseCleanupLimitError
+	if errors.As(err, &limitErr) {
+		response.ErrWithDetails(c, http.StatusUnprocessableEntity, "LICENSE_CLEANUP_LIMIT_EXCEEDED",
+			limitErr.Error(), gin.H{"count": limitErr.Count, "limit": limitErr.Limit})
 		return
 	}
 	response.Internal(c, err)

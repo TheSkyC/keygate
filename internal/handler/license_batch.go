@@ -42,10 +42,13 @@ type createLicenseBatchRequest struct {
 }
 
 type licenseBatchCreated struct {
-	BatchID        string            `json:"batch_id"`
-	RequestedCount int               `json:"requested_count"`
-	CreatedCount   int               `json:"created_count"`
-	Licenses       []*licenseWithKey `json:"licenses"`
+	BatchID        string `json:"batch_id"`
+	RequestedCount int    `json:"requested_count"`
+	CreatedCount   int    `json:"created_count"`
+	// MissingCount is non-zero on an idempotent replay after some licenses in
+	// the batch were permanently deleted. Replay never recreates those keys.
+	MissingCount int               `json:"missing_count"`
+	Licenses     []*licenseWithKey `json:"licenses"`
 }
 
 // CreateLicenseBatch creates a whole batch with one transaction and one
@@ -357,10 +360,14 @@ func respondLicenseBatchCreated(c *gin.Context, s *store.Store, batchID string, 
 	for _, l := range licenses {
 		items = append(items, &licenseWithKey{License: l, LicenseKey: s.DecryptLicenseKey(l)})
 	}
+	missingCount := requestedCount - len(licenses)
+	if missingCount < 0 {
+		missingCount = 0
+	}
 	c.Header("Cache-Control", "no-store")
 	response.Created(c, licenseBatchCreated{
 		BatchID: batchID, RequestedCount: requestedCount,
-		CreatedCount: len(licenses), Licenses: items,
+		CreatedCount: len(licenses), MissingCount: missingCount, Licenses: items,
 	})
 }
 

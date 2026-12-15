@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -117,6 +118,85 @@ type LicenseDeletionMeta struct {
 	IPAddress        string
 	Reason           string
 	BatchOperationID string
+}
+
+// LicenseCleanupSelectionMode says whether a bulk cleanup acts on an explicit
+// subset of the previewed results or on every eligible row in the filter.
+type LicenseCleanupSelectionMode string
+
+const (
+	LicenseCleanupSelectionSelected LicenseCleanupSelectionMode = "selected"
+	LicenseCleanupSelectionAll      LicenseCleanupSelectionMode = "all"
+)
+
+const (
+	LicenseCleanupSkipNotFound   = "not_found"
+	LicenseCleanupSkipOutOfScope = "out_of_scope"
+)
+
+// LicenseCleanupBulkInput is the server-validated request for a bulk cleanup.
+// The filter is authoritative: the selected IDs only narrow that previewed
+// set and can never add rows outside it.
+type LicenseCleanupBulkInput struct {
+	Filter         LicenseCleanupFilter
+	SelectionMode  LicenseCleanupSelectionMode
+	LicenseIDs     []string
+	SelectionToken string
+	ConfirmCount   int
+	Meta           LicenseDeletionMeta
+}
+
+// LicenseCleanupSkippedItem explains why one selected license was not deleted.
+// Reasons use the shared LicenseCleanupReason values where applicable.
+type LicenseCleanupSkippedItem struct {
+	LicenseID string `json:"license_id"`
+	Reason    string `json:"reason"`
+}
+
+// LicenseCleanupBulkResult is the safe response after a bulk cleanup.
+type LicenseCleanupBulkResult struct {
+	BatchOperationID    string
+	RequestedCount      int
+	DeletedCount        int
+	SkippedCount        int
+	ReleasedDeviceSeats int
+	DeletedLicenseIDs   []string
+	SkippedItems        []LicenseCleanupSkippedItem
+	CompletedAt         time.Time
+}
+
+// LicenseCleanupScopeChangedError means the preview the caller confirmed no
+// longer matches the server's eligible set. The request must not delete a
+// partial or widened set; the caller has to refresh the preview.
+type LicenseCleanupScopeChangedError struct {
+	Reason string
+}
+
+func (e *LicenseCleanupScopeChangedError) Error() string {
+	if e.Reason == "" {
+		return "license cleanup preview is stale; refresh and try again"
+	}
+	return "license cleanup preview is stale: " + e.Reason
+}
+
+// LicenseCleanupSelectionError means the selection mode, chosen IDs, or
+// confirmation count is invalid for the previewed filter.
+type LicenseCleanupSelectionError struct {
+	Problem string
+}
+
+func (e *LicenseCleanupSelectionError) Error() string {
+	return e.Problem
+}
+
+// LicenseCleanupLimitError means one request would exceed the safe bulk cap.
+type LicenseCleanupLimitError struct {
+	Count int
+	Limit int
+}
+
+func (e *LicenseCleanupLimitError) Error() string {
+	return fmt.Sprintf("license cleanup may delete at most %d licenses per request (requested %d)", e.Limit, e.Count)
 }
 
 // LicenseDeletionResult is the safe response after a permanent deletion.
@@ -294,6 +374,31 @@ func cleanupActivationMatches(state string, activationCount, deviceSeatCount int
 	}
 }
 
+func cleanupRowMatchesFilter(row *licenseCleanupRow, f LicenseCleanupFilter, types []model.LicenseCleanupType, now time.Time) (model.LicenseCleanupType, *time.Time, bool) {
+	typ := model.LicenseCleanupTypeFor(row.license(), now)
+	if typ == "" || !containsLicenseCleanupType(types, typ) {
+		return typ, nil, false
+	}
+
+	invalidatedAt := cleanupEffectiveEndAt(row)
+	if f.InvalidatedFrom != nil && (invalidatedAt == nil || invalidatedAt.Before(*f.InvalidatedFrom)) {
+		return typ, invalidatedAt, false
+	}
+	if f.InvalidatedTo != nil && (invalidatedAt == nil || invalidatedAt.After(*f.InvalidatedTo)) {
+		return typ, invalidatedAt, false
+	}
+	if !cleanupActivationMatches(f.ActivationState, row.ActivationCount, row.DeviceSeatCount) {
+		return typ, invalidatedAt, false
+	}
+	if f.MinDeviceSeats != nil && row.DeviceSeatCount < *f.MinDeviceSeats {
+		return typ, invalidatedAt, false
+	}
+	if f.MaxDeviceSeats != nil && row.DeviceSeatCount > *f.MaxDeviceSeats {
+		return typ, invalidatedAt, false
+	}
+	return typ, invalidatedAt, true
+}
+
 func licenseCleanupSelectionToken(productID string, ids []string) string {
 	ordered := append([]string(nil), ids...)
 	sort.Strings(ordered)
@@ -307,18 +412,9 @@ func licenseCleanupSelectionToken(productID string, ids []string) string {
 	return "v1:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// PreviewLicenseCleanup computes the cleanup preview without changing any
-// license, seat or activation row. All eligibility decisions come from
-// model.AssessLicenseCleanup.
-func (s *Store) PreviewLicenseCleanup(ctx context.Context, f LicenseCleanupFilter) (*LicenseCleanupPreview, error) {
+func loadLicenseCleanupRows(ctx context.Context, db bun.IDB, f LicenseCleanupFilter, types []model.LicenseCleanupType, now time.Time) ([]licenseCleanupRow, error) {
 	productID := strings.TrimSpace(f.ProductID)
-	if productID == "" {
-		return nil, ErrLicenseCleanupProductRequired
-	}
-	now := time.Now().UTC()
-	types := normalizeLicenseCleanupTypes(f.Types)
-
-	q := s.DB.NewSelect().
+	q := db.NewSelect().
 		TableExpr("licenses AS l").
 		Join("LEFT JOIN plans AS p ON p.id = l.plan_id").
 		Join("LEFT JOIN products AS pr ON pr.id = l.product_id").
@@ -379,6 +475,24 @@ func (s *Store) PreviewLicenseCleanup(ctx context.Context, f LicenseCleanupFilte
 	if err := q.Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
+	return rows, nil
+}
+
+// PreviewLicenseCleanup computes the cleanup preview without changing any
+// license, seat or activation row. All eligibility decisions come from
+// model.AssessLicenseCleanup.
+func (s *Store) PreviewLicenseCleanup(ctx context.Context, f LicenseCleanupFilter) (*LicenseCleanupPreview, error) {
+	productID := strings.TrimSpace(f.ProductID)
+	if productID == "" {
+		return nil, ErrLicenseCleanupProductRequired
+	}
+	now := time.Now().UTC()
+	types := normalizeLicenseCleanupTypes(f.Types)
+
+	rows, err := loadLicenseCleanupRows(ctx, s.DB, f, types, now)
+	if err != nil {
+		return nil, err
+	}
 
 	preview := &LicenseCleanupPreview{
 		ByStatus: make(map[string]int),
@@ -392,28 +506,11 @@ func (s *Store) PreviewLicenseCleanup(ctx context.Context, f LicenseCleanupFilte
 
 	for i := range rows {
 		row := &rows[i]
+		typ, invalidatedAt, ok := cleanupRowMatchesFilter(row, f, types, now)
+		if !ok {
+			continue
+		}
 		lic := row.license()
-		typ := model.LicenseCleanupTypeFor(lic, now)
-		if typ == "" || !containsLicenseCleanupType(types, typ) {
-			continue
-		}
-
-		invalidatedAt := cleanupEffectiveEndAt(row)
-		if f.InvalidatedFrom != nil && (invalidatedAt == nil || invalidatedAt.Before(*f.InvalidatedFrom)) {
-			continue
-		}
-		if f.InvalidatedTo != nil && (invalidatedAt == nil || invalidatedAt.After(*f.InvalidatedTo)) {
-			continue
-		}
-		if !cleanupActivationMatches(f.ActivationState, row.ActivationCount, row.DeviceSeatCount) {
-			continue
-		}
-		if f.MinDeviceSeats != nil && row.DeviceSeatCount < *f.MinDeviceSeats {
-			continue
-		}
-		if f.MaxDeviceSeats != nil && row.DeviceSeatCount > *f.MaxDeviceSeats {
-			continue
-		}
 
 		keyForDisplay := &model.License{
 			ID:                  row.ID,
@@ -481,122 +578,405 @@ func (s *Store) PreviewLicenseCleanup(ctx context.Context, f LicenseCleanupFilte
 	return preview, nil
 }
 
+type licenseCleanupScopeRow struct {
+	ID string `bun:"id"`
+}
+
+func normalizeLicenseCleanupSelectedIDs(raw []string) ([]string, string) {
+	ids := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, value := range raw {
+		id := strings.TrimSpace(value)
+		if id == "" {
+			return nil, "license_ids must not contain an empty id"
+		}
+		if _, ok := seen[id]; ok {
+			return nil, "license_ids must not contain duplicates"
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, ""
+}
+
+func cleanupTypeStrings(types []model.LicenseCleanupType) []string {
+	out := make([]string, 0, len(types))
+	for _, typ := range types {
+		out = append(out, string(typ))
+	}
+	return out
+}
+
+// CleanupLicenses deletes an explicitly selected or fully filtered set of
+// server-assessed ended licenses in one transaction. The supplied selection
+// token must still match the eligible set; otherwise the operation refuses to
+// run so a stale preview can never widen or silently narrow a destructive
+// request.
+func (s *Store) CleanupLicenses(ctx context.Context, input LicenseCleanupBulkInput) (*LicenseCleanupBulkResult, error) {
+	productID := strings.TrimSpace(input.Filter.ProductID)
+	if productID == "" {
+		return nil, ErrLicenseCleanupProductRequired
+	}
+	input.Filter.ProductID = productID
+
+	mode := input.SelectionMode
+	if mode != LicenseCleanupSelectionSelected && mode != LicenseCleanupSelectionAll {
+		return nil, &LicenseCleanupSelectionError{Problem: "selection_mode must be selected or all"}
+	}
+	selectionToken := strings.TrimSpace(input.SelectionToken)
+	if selectionToken == "" {
+		return nil, &LicenseCleanupSelectionError{Problem: "selection_token is required; refresh the cleanup preview"}
+	}
+	if input.ConfirmCount <= 0 {
+		return nil, &LicenseCleanupSelectionError{Problem: "confirm_count must be greater than zero"}
+	}
+
+	selectedIDs := make([]string, 0, len(input.LicenseIDs))
+	switch mode {
+	case LicenseCleanupSelectionSelected:
+		var problem string
+		selectedIDs, problem = normalizeLicenseCleanupSelectedIDs(input.LicenseIDs)
+		if problem != "" {
+			return nil, &LicenseCleanupSelectionError{Problem: problem}
+		}
+		if len(selectedIDs) == 0 {
+			return nil, &LicenseCleanupSelectionError{Problem: "license_ids is required when selection_mode is selected"}
+		}
+		if input.ConfirmCount != len(selectedIDs) {
+			return nil, &LicenseCleanupSelectionError{Problem: "confirm_count does not match the number of selected licenses"}
+		}
+		if len(selectedIDs) > model.MaxLicenseCleanupBatch {
+			return nil, &LicenseCleanupLimitError{Count: len(selectedIDs), Limit: model.MaxLicenseCleanupBatch}
+		}
+	case LicenseCleanupSelectionAll:
+		if len(input.LicenseIDs) > 0 {
+			return nil, &LicenseCleanupSelectionError{Problem: "license_ids must be empty when selection_mode is all"}
+		}
+		if input.ConfirmCount > model.MaxLicenseCleanupBatch {
+			return nil, &LicenseCleanupLimitError{Count: input.ConfirmCount, Limit: model.MaxLicenseCleanupBatch}
+		}
+	}
+
+	reason := strings.TrimSpace(input.Meta.Reason)
+	var result *LicenseCleanupBulkResult
+	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		now := time.Now().UTC()
+		types := normalizeLicenseCleanupTypes(input.Filter.Types)
+		rows, err := loadLicenseCleanupRows(ctx, tx, input.Filter, types, now)
+		if err != nil {
+			return err
+		}
+
+		eligibleIDs := make([]string, 0, len(rows))
+		eligibleSet := make(map[string]bool, len(rows))
+		protectedReasons := make(map[string]string)
+		for i := range rows {
+			row := &rows[i]
+			if _, _, ok := cleanupRowMatchesFilter(row, input.Filter, types, now); !ok {
+				continue
+			}
+			assessment := model.AssessLicenseCleanup(row.license(), row.HasSubscription, now)
+			if assessment.Deletable {
+				eligibleIDs = append(eligibleIDs, row.ID)
+				eligibleSet[row.ID] = true
+				continue
+			}
+			reasonCode := string(assessment.Reason)
+			if reasonCode == "" {
+				reasonCode = string(model.LicenseCleanupReasonInvalidStatus)
+			}
+			protectedReasons[row.ID] = reasonCode
+		}
+
+		currentToken := ""
+		if len(eligibleIDs) > 0 {
+			currentToken = licenseCleanupSelectionToken(productID, eligibleIDs)
+		}
+		if selectionToken != currentToken {
+			return &LicenseCleanupScopeChangedError{Reason: "the eligible license set changed since the preview"}
+		}
+
+		targetIDs := make([]string, 0)
+		skipped := make([]LicenseCleanupSkippedItem, 0)
+		requestedCount := 0
+		switch mode {
+		case LicenseCleanupSelectionAll:
+			requestedCount = len(eligibleIDs)
+			if input.ConfirmCount != requestedCount {
+				return &LicenseCleanupSelectionError{Problem: "confirm_count does not match the eligible license count"}
+			}
+			if requestedCount > model.MaxLicenseCleanupBatch {
+				return &LicenseCleanupLimitError{Count: requestedCount, Limit: model.MaxLicenseCleanupBatch}
+			}
+			targetIDs = append(targetIDs, eligibleIDs...)
+		case LicenseCleanupSelectionSelected:
+			requestedCount = len(selectedIDs)
+			needsLookup := make([]string, 0)
+			for _, id := range selectedIDs {
+				if eligibleSet[id] || protectedReasons[id] != "" {
+					continue
+				}
+				needsLookup = append(needsLookup, id)
+			}
+			lookupReasons := make(map[string]string, len(needsLookup))
+			if len(needsLookup) > 0 {
+				var scopeRows []licenseCleanupScopeRow
+				if err := tx.NewSelect().Model((*model.License)(nil)).
+					Column("id").
+					Where("id IN (?)", bun.In(needsLookup)).
+					Scan(ctx, &scopeRows); err != nil {
+					return err
+				}
+				found := make(map[string]bool, len(scopeRows))
+				for _, row := range scopeRows {
+					found[row.ID] = true
+				}
+				for _, id := range needsLookup {
+					if !found[id] {
+						lookupReasons[id] = LicenseCleanupSkipNotFound
+					} else {
+						lookupReasons[id] = LicenseCleanupSkipOutOfScope
+					}
+				}
+			}
+			for _, id := range selectedIDs {
+				if eligibleSet[id] {
+					targetIDs = append(targetIDs, id)
+					continue
+				}
+				reasonCode := protectedReasons[id]
+				if reasonCode == "" {
+					reasonCode = lookupReasons[id]
+				}
+				if reasonCode == "" {
+					reasonCode = LicenseCleanupSkipOutOfScope
+				}
+				skipped = append(skipped, LicenseCleanupSkippedItem{LicenseID: id, Reason: reasonCode})
+			}
+		}
+
+		batchOperationID := newID()
+		meta := input.Meta
+		meta.Reason = reason
+		meta.BatchOperationID = batchOperationID
+		actorType := strings.TrimSpace(meta.ActorType)
+		if actorType == "" {
+			actorType = "admin"
+		}
+		meta.ActorType = actorType
+
+		sort.Strings(targetIDs)
+		deletedIDs := make([]string, 0, len(targetIDs))
+		releasedSeats := 0
+		for _, id := range targetIDs {
+			deleted, err := s.deleteLicenseIn(ctx, tx, id, meta, now)
+			if err != nil {
+				if errors.Is(err, ErrLicenseNotFound) {
+					return &LicenseCleanupScopeChangedError{Reason: "a selected license no longer exists"}
+				}
+				var notDeletable *LicenseNotDeletableError
+				if errors.As(err, &notDeletable) {
+					return &LicenseCleanupScopeChangedError{
+						Reason: "a selected license is no longer eligible (" + string(notDeletable.Reason) + ")",
+					}
+				}
+				return err
+			}
+			deletedIDs = append(deletedIDs, deleted.LicenseID)
+			releasedSeats += deleted.ReleasedDeviceSeats
+		}
+
+		completedAt := time.Now().UTC()
+		filterSnapshot := map[string]any{
+			"product_id":       productID,
+			"plan_id":          strings.TrimSpace(input.Filter.PlanID),
+			"batch_id":         strings.TrimSpace(input.Filter.BatchID),
+			"notes":            strings.TrimSpace(input.Filter.Notes),
+			"types":            cleanupTypeStrings(types),
+			"activation_state": strings.TrimSpace(input.Filter.ActivationState),
+		}
+		if input.Filter.CreatedFrom != nil {
+			filterSnapshot["created_from"] = input.Filter.CreatedFrom.UTC().Format(time.RFC3339Nano)
+		}
+		if input.Filter.CreatedTo != nil {
+			filterSnapshot["created_to"] = input.Filter.CreatedTo.UTC().Format(time.RFC3339Nano)
+		}
+		if input.Filter.InvalidatedFrom != nil {
+			filterSnapshot["invalidated_from"] = input.Filter.InvalidatedFrom.UTC().Format(time.RFC3339Nano)
+		}
+		if input.Filter.InvalidatedTo != nil {
+			filterSnapshot["invalidated_to"] = input.Filter.InvalidatedTo.UTC().Format(time.RFC3339Nano)
+		}
+		if input.Filter.MinDeviceSeats != nil {
+			filterSnapshot["min_device_seats"] = *input.Filter.MinDeviceSeats
+		}
+		if input.Filter.MaxDeviceSeats != nil {
+			filterSnapshot["max_device_seats"] = *input.Filter.MaxDeviceSeats
+		}
+		changes := map[string]any{
+			"batch_operation_id":    batchOperationID,
+			"selection_mode":        string(mode),
+			"selection_token":       selectionToken,
+			"filter":                filterSnapshot,
+			"requested_count":       requestedCount,
+			"deleted_count":         len(deletedIDs),
+			"skipped_count":         len(skipped),
+			"released_device_seats": releasedSeats,
+			"deleted_license_ids":   deletedIDs,
+			"skipped_items":         skipped,
+			"completed_at":          completedAt,
+		}
+		if reason != "" {
+			changes["reason"] = reason
+		}
+		if err := insertAuditIn(ctx, tx, &model.AuditLog{
+			Entity:    model.AuditEntityLicenseCleanup,
+			EntityID:  batchOperationID,
+			Action:    model.AuditActionLicenseCleanupCompleted,
+			ActorType: actorType,
+			ActorID:   meta.ActorID,
+			IPAddress: meta.IPAddress,
+			ProductID: productID,
+			Changes:   changes,
+		}); err != nil {
+			return err
+		}
+
+		result = &LicenseCleanupBulkResult{
+			BatchOperationID:    batchOperationID,
+			RequestedCount:      requestedCount,
+			DeletedCount:        len(deletedIDs),
+			SkippedCount:        len(skipped),
+			ReleasedDeviceSeats: releasedSeats,
+			DeletedLicenseIDs:   deletedIDs,
+			SkippedItems:        skipped,
+			CompletedAt:         completedAt,
+		}
+		return nil
+	})
+	return result, err
+}
+
 // DeleteLicense permanently deletes one server-assessed ended license and its
 // cascading rows. The deletion audit is written in the same transaction first,
 // so a failed audit rolls the deletion back.
 func (s *Store) DeleteLicense(ctx context.Context, id string, meta LicenseDeletionMeta) (*LicenseDeletionResult, error) {
 	var result *LicenseDeletionResult
 	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
-		lic, err := LockLicenseIn(ctx, tx, id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrLicenseNotFound
-		}
-		if err != nil {
-			return err
-		}
-
-		plan := new(model.Plan)
-		if err := tx.NewSelect().Model(plan).Where("id = ?", lic.PlanID).For("SHARE").Scan(ctx); err != nil {
-			return err
-		}
-		lic.Plan = plan
-
-		hasSubscription, err := tx.NewSelect().Model((*model.Subscription)(nil)).
-			Where("license_id = ?", id).Exists(ctx)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		assessment := model.AssessLicenseCleanup(lic, hasSubscription, now)
-		if !assessment.Deletable {
-			return &LicenseNotDeletableError{Reason: assessment.Reason}
-		}
-
-		activationCount, err := tx.NewSelect().Model((*model.Activation)(nil)).
-			Where("license_id = ?", id).Count(ctx)
-		if err != nil {
-			return err
-		}
-		deviceSeatCount, err := tx.NewSelect().Model((*model.DeviceSeat)(nil)).
-			Where("license_id = ?", id).Count(ctx)
-		if err != nil {
-			return err
-		}
-
-		display := license.DisplayKey(s.DecryptLicenseKey(lic))
-		reason := strings.TrimSpace(meta.Reason)
-		batchOperationID := strings.TrimSpace(meta.BatchOperationID)
-		changes := map[string]any{
-			"license_id":         lic.ID,
-			"product_id":         lic.ProductID,
-			"plan_id":            lic.PlanID,
-			"batch_id":           lic.BatchID,
-			"email":              lic.Email,
-			"license_key_masked": display.Masked,
-			"status_before":      lic.Status,
-			"valid_until":        lic.ValidUntil,
-			"created_at":         lic.CreatedAt,
-			"activation_count":   activationCount,
-			"device_seat_count":  deviceSeatCount,
-			"deleted_at":         now,
-		}
-		if display.Prefix != "" {
-			changes["license_key_prefix"] = display.Prefix
-		}
-		if display.Hint != "" {
-			changes["license_key_hint"] = display.Hint
-		}
-		if reason != "" {
-			changes["reason"] = reason
-		}
-		if batchOperationID != "" {
-			changes["batch_operation_id"] = batchOperationID
-		}
-
-		actorType := strings.TrimSpace(meta.ActorType)
-		if actorType == "" {
-			actorType = "admin"
-		}
-		audit := &model.AuditLog{
-			Entity:    model.AuditEntityLicense,
-			EntityID:  lic.ID,
-			Action:    model.AuditActionLicenseDeleted,
-			ActorType: actorType,
-			ActorID:   meta.ActorID,
-			IPAddress: meta.IPAddress,
-			ProductID: lic.ProductID,
-			Changes:   changes,
-		}
-		if err := insertAuditIn(ctx, tx, audit); err != nil {
-			return err
-		}
-
-		res, err := tx.NewDelete().Model((*model.License)(nil)).Where("id = ?", id).Exec(ctx)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return ErrLicenseNotFound
-		}
-
-		result = &LicenseDeletionResult{
-			LicenseID:           lic.ID,
-			ProductID:           lic.ProductID,
-			PlanID:              lic.PlanID,
-			BatchID:             lic.BatchID,
-			Email:               lic.Email,
-			Status:              lic.Status,
-			ValidUntil:          lic.ValidUntil,
-			CreatedAt:           lic.CreatedAt,
-			ActivationCount:     activationCount,
-			ReleasedDeviceSeats: deviceSeatCount,
-			LicenseKeyPrefix:    display.Prefix,
-			LicenseKeyHint:      display.Hint,
-			LicenseKeyMasked:    display.Masked,
-			DeletedAt:           now,
-		}
-		return nil
+		var err error
+		result, err = s.deleteLicenseIn(ctx, tx, id, meta, time.Now().UTC())
+		return err
 	})
 	return result, err
+}
+
+func (s *Store) deleteLicenseIn(ctx context.Context, tx bun.IDB, id string, meta LicenseDeletionMeta, now time.Time) (*LicenseDeletionResult, error) {
+	lic, err := LockLicenseIn(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrLicenseNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	plan := new(model.Plan)
+	if err := tx.NewSelect().Model(plan).Where("id = ?", lic.PlanID).For("SHARE").Scan(ctx); err != nil {
+		return nil, err
+	}
+	lic.Plan = plan
+
+	hasSubscription, err := tx.NewSelect().Model((*model.Subscription)(nil)).
+		Where("license_id = ?", id).Exists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	assessment := model.AssessLicenseCleanup(lic, hasSubscription, now)
+	if !assessment.Deletable {
+		return nil, &LicenseNotDeletableError{Reason: assessment.Reason}
+	}
+
+	activationCount, err := tx.NewSelect().Model((*model.Activation)(nil)).
+		Where("license_id = ?", id).Count(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deviceSeatCount, err := tx.NewSelect().Model((*model.DeviceSeat)(nil)).
+		Where("license_id = ?", id).Count(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	display := license.DisplayKey(s.DecryptLicenseKey(lic))
+	reason := strings.TrimSpace(meta.Reason)
+	batchOperationID := strings.TrimSpace(meta.BatchOperationID)
+	changes := map[string]any{
+		"license_id":         lic.ID,
+		"product_id":         lic.ProductID,
+		"plan_id":            lic.PlanID,
+		"batch_id":           lic.BatchID,
+		"email":              lic.Email,
+		"license_key_masked": display.Masked,
+		"status_before":      lic.Status,
+		"valid_until":        lic.ValidUntil,
+		"created_at":         lic.CreatedAt,
+		"activation_count":   activationCount,
+		"device_seat_count":  deviceSeatCount,
+		"deleted_at":         now,
+	}
+	if display.Prefix != "" {
+		changes["license_key_prefix"] = display.Prefix
+	}
+	if display.Hint != "" {
+		changes["license_key_hint"] = display.Hint
+	}
+	if reason != "" {
+		changes["reason"] = reason
+	}
+	if batchOperationID != "" {
+		changes["batch_operation_id"] = batchOperationID
+	}
+
+	actorType := strings.TrimSpace(meta.ActorType)
+	if actorType == "" {
+		actorType = "admin"
+	}
+	audit := &model.AuditLog{
+		Entity:    model.AuditEntityLicense,
+		EntityID:  lic.ID,
+		Action:    model.AuditActionLicenseDeleted,
+		ActorType: actorType,
+		ActorID:   meta.ActorID,
+		IPAddress: meta.IPAddress,
+		ProductID: lic.ProductID,
+		Changes:   changes,
+	}
+	if err := insertAuditIn(ctx, tx, audit); err != nil {
+		return nil, err
+	}
+
+	res, err := tx.NewDelete().Model((*model.License)(nil)).Where("id = ?", id).Exec(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return nil, ErrLicenseNotFound
+	}
+
+	return &LicenseDeletionResult{
+		LicenseID:           lic.ID,
+		ProductID:           lic.ProductID,
+		PlanID:              lic.PlanID,
+		BatchID:             lic.BatchID,
+		Email:               lic.Email,
+		Status:              lic.Status,
+		ValidUntil:          lic.ValidUntil,
+		CreatedAt:           lic.CreatedAt,
+		ActivationCount:     activationCount,
+		ReleasedDeviceSeats: deviceSeatCount,
+		LicenseKeyPrefix:    display.Prefix,
+		LicenseKeyHint:      display.Hint,
+		LicenseKeyMasked:    display.Masked,
+		DeletedAt:           now,
+	}, nil
 }

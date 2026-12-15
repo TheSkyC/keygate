@@ -1156,6 +1156,7 @@ func main() {
 		licWrite.GET("/licenses", adminH.ListLicenses)
 		licWrite.GET("/licenses/export", adminH.ExportLicenses)
 		licWrite.POST("/licenses/cleanup/preview", adminH.PreviewLicenseCleanup)
+		licWrite.POST("/licenses/cleanup", adminH.CleanupLicenses)
 		licWrite.GET("/licenses/:id", adminH.GetLicense)
 		licWrite.DELETE("/licenses/:id", adminH.DeleteLicense)
 		licWrite.GET("/licenses/:id/key", adminH.RevealLicenseKey)

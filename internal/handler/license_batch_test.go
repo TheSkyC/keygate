@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/tabloy/keygate/internal/model"
 )
 
 func TestCreateLicenseBatch(t *testing.T) {
@@ -94,6 +96,9 @@ func TestCreateLicenseBatch(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("first idempotent batch = %d %v", code, first)
 	}
+	if data(first)["missing_count"] != float64(0) {
+		t.Fatalf("first batch missing_count = %v, want 0", data(first)["missing_count"])
+	}
 	code, replay := createIdempotent(idempotentBody, "batch-idem-"+f.suffix)
 	if code != http.StatusCreated {
 		t.Fatalf("replayed batch = %d %v", code, replay)
@@ -103,6 +108,45 @@ func TestCreateLicenseBatch(t *testing.T) {
 	}
 	if got := len(data(replay)["licenses"].([]any)); got != 3 {
 		t.Fatalf("replayed batch returned %d licenses, want 3", got)
+	}
+	if data(replay)["missing_count"] != float64(0) {
+		t.Fatalf("complete replay missing_count = %v, want 0", data(replay)["missing_count"])
+	}
+
+	firstLicense, _ := data(first)["licenses"].([]any)[0].(map[string]any)
+	deletedLicenseID, _ := firstLicense["id"].(string)
+	if deletedLicenseID == "" {
+		t.Fatalf("first batch license has no id: %v", firstLicense)
+	}
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("status = ?", model.StatusRevoked).
+		Where("id = ?", deletedLicenseID).
+		Exec(f.ctx); err != nil {
+		t.Fatalf("mark batch license deleted: %v", err)
+	}
+	code, deleted := f.call(h.DeleteLicense, http.MethodDelete, "/admin/licenses/"+deletedLicenseID, "", nil,
+		gin.Param{Key: "id", Value: deletedLicenseID})
+	if code != http.StatusOK {
+		t.Fatalf("delete one batch license = %d %v", code, deleted)
+	}
+	code, replayAfterDelete := createIdempotent(idempotentBody, "batch-idem-"+f.suffix)
+	if code != http.StatusCreated {
+		t.Fatalf("replay after batch deletion = %d %v", code, replayAfterDelete)
+	}
+	if data(replayAfterDelete)["requested_count"] != float64(3) ||
+		data(replayAfterDelete)["created_count"] != float64(2) ||
+		data(replayAfterDelete)["missing_count"] != float64(1) {
+		t.Fatalf("partial batch replay counts = %v", data(replayAfterDelete))
+	}
+	if got := len(data(replayAfterDelete)["licenses"].([]any)); got != 2 {
+		t.Fatalf("partial batch replay returned %d licenses, want 2", got)
+	}
+	var storedAfterDelete int
+	if err := f.s.DB.NewSelect().Table("licenses").Where("batch_id = ?", batchID).ColumnExpr("count(*)").Scan(f.ctx, &storedAfterDelete); err != nil {
+		t.Fatalf("count batch licenses after delete: %v", err)
+	}
+	if storedAfterDelete != 2 {
+		t.Fatalf("idempotent replay recreated deleted licenses: stored=%d, want 2", storedAfterDelete)
 	}
 	code, conflict := createIdempotent(strings.Replace(idempotentBody, `"count":3`, `"count":2`, 1), "batch-idem-"+f.suffix)
 	if code != http.StatusUnprocessableEntity || errCode(conflict) != "IDEMPOTENCY_KEY_CONFLICT" {

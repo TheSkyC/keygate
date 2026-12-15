@@ -86,6 +86,24 @@ func TestParseLicenseCleanupFilter(t *testing.T) {
 	}
 }
 
+func TestLicenseCleanupBulkRequestBinding(t *testing.T) {
+	var req licenseCleanupBulkRequest
+	body := `{"product_id":"product-a","plan_id":"plan-a","batch_id":"batch-a","notes":"渠道-淘宝","types":["revoked"],"selection_mode":"selected","license_ids":["license-a"],"selection_token":"v1:token","confirm_count":1,"reason":"清理测试"}`
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("unmarshal bulk cleanup request: %v", err)
+	}
+	if req.ProductID != "product-a" || req.PlanID != "plan-a" || req.BatchID != "batch-a" || req.Notes != "渠道-淘宝" {
+		t.Fatalf("embedded filter fields were not decoded: %+v", req)
+	}
+	if len(req.Types) != 1 || req.Types[0] != "revoked" {
+		t.Fatalf("types = %v, want [revoked]", req.Types)
+	}
+	if req.SelectionMode != "selected" || len(req.LicenseIDs) != 1 || req.LicenseIDs[0] != "license-a" ||
+		req.SelectionToken != "v1:token" || req.ConfirmCount != 1 || req.Reason != "清理测试" {
+		t.Fatalf("bulk cleanup request = %+v", req)
+	}
+}
+
 func intPtr(v int) *int { return &v }
 
 func newCleanupPlan(t *testing.T, f *apiFixture, graceDays int) *model.Plan {
@@ -181,6 +199,19 @@ func cleanupItem(t *testing.T, data map[string]any, id string) map[string]any {
 	}
 	t.Fatalf("cleanup item %s not found in %v", id, items)
 	return nil
+}
+
+func cleanupSelectionToken(t *testing.T, f *apiFixture, h *AdminHandler, body string) string {
+	t.Helper()
+	code, out := f.call(h.PreviewLicenseCleanup, http.MethodPost, "/admin/licenses/cleanup/preview", body, nil)
+	if code != http.StatusOK {
+		t.Fatalf("cleanup preview = %d %v", code, out)
+	}
+	token, _ := cleanupData(out)["selection_token"].(string)
+	if token == "" {
+		t.Fatalf("cleanup preview returned no selection token: %v", out)
+	}
+	return token
 }
 
 func TestPreviewLicenseCleanup(t *testing.T) {
@@ -532,5 +563,296 @@ func TestDeleteLicenseAuditFailureRollsBack(t *testing.T) {
 	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM device_seats WHERE license_id = ?", lic.ID).Scan(f.ctx, &seats)
 	if licenses != 1 || activations != 1 || seats != 1 {
 		t.Fatalf("failed audit left partial deletion: licenses=%d activations=%d seats=%d", licenses, activations, seats)
+	}
+}
+
+func TestCleanupLicensesSelectedBulk(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	plan := newCleanupPlan(t, f, 7)
+	now := time.Now().UTC()
+	past := now.Add(-48 * time.Hour)
+
+	revokedA, keyA := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "渠道-A", nil)
+	deviceA1 := addCleanupDevice(t, f, revokedA, 1)
+	deviceA2 := addCleanupDevice(t, f, revokedA, 2)
+	expiredB, keyB := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "渠道-B", &past)
+	deviceB := addCleanupDevice(t, f, expiredB, 1)
+	paid, paidKey := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("payment_provider = ?", "stripe").
+		Where("id = ?", paid.ID).
+		Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	active, activeKey := newCleanupLicense(t, f, plan.ID, model.StatusActive, "", nil)
+	unselected, unselectedKey := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "渠道-C", nil)
+
+	previewBody := fmt.Sprintf(`{"product_id":%q}`, f.prodA.ID)
+	token := cleanupSelectionToken(t, f, h, previewBody)
+	missingID := "missing-" + f.suffix
+	bodyBytes, err := json.Marshal(map[string]any{
+		"product_id":      f.prodA.ID,
+		"selection_mode":  "selected",
+		"license_ids":     []string{revokedA.ID, expiredB.ID, paid.ID, missingID},
+		"selection_token": token,
+		"confirm_count":   4,
+		"reason":          "渠道清理",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(bodyBytes), nil)
+	if code != http.StatusOK {
+		t.Fatalf("bulk cleanup selected = %d %v", code, out)
+	}
+	data := cleanupData(out)
+	if data["requested_count"] != float64(4) || data["deleted_count"] != float64(2) ||
+		data["skipped_count"] != float64(2) || data["released_device_seats"] != float64(3) {
+		t.Fatalf("bulk cleanup counters = %v", data)
+	}
+	batchOperationID, _ := data["batch_operation_id"].(string)
+	if batchOperationID == "" {
+		t.Fatalf("bulk cleanup response has no batch_operation_id: %v", data)
+	}
+	deletedIDs, _ := data["deleted_license_ids"].([]any)
+	if len(deletedIDs) != 2 {
+		t.Fatalf("deleted_license_ids = %v", deletedIDs)
+	}
+	skippedItems, _ := data["skipped_items"].([]any)
+	skipReasons := make(map[string]string, len(skippedItems))
+	for _, raw := range skippedItems {
+		item, _ := raw.(map[string]any)
+		id, _ := item["license_id"].(string)
+		reason, _ := item["reason"].(string)
+		skipReasons[id] = reason
+	}
+	if skipReasons[paid.ID] != string(model.LicenseCleanupReasonPaymentRecord) ||
+		skipReasons[missingID] != store.LicenseCleanupSkipNotFound {
+		t.Fatalf("skipped_items = %v", skippedItems)
+	}
+
+	var deletedRows, activationRows, seatRows, keptRows int
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?)", revokedA.ID, expiredB.ID).Scan(f.ctx, &deletedRows)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM activations WHERE license_id IN (?, ?)", revokedA.ID, expiredB.ID).Scan(f.ctx, &activationRows)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM device_seats WHERE license_id IN (?, ?)", revokedA.ID, expiredB.ID).Scan(f.ctx, &seatRows)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?, ?)", paid.ID, active.ID, unselected.ID).Scan(f.ctx, &keptRows)
+	if deletedRows != 0 || activationRows != 0 || seatRows != 0 || keptRows != 3 {
+		t.Fatalf("bulk cleanup row state: deleted=%d activations=%d seats=%d kept=%d", deletedRows, activationRows, seatRows, keptRows)
+	}
+
+	var perLicenseAudits int
+	if err := f.s.DB.NewSelect().Table("audit_logs").
+		Where("entity = ? AND action = ? AND changes->>'batch_operation_id' = ?",
+			model.AuditEntityLicense, model.AuditActionLicenseDeleted, batchOperationID).
+		ColumnExpr("COUNT(*)").
+		Scan(f.ctx, &perLicenseAudits); err != nil {
+		t.Fatal(err)
+	}
+	if perLicenseAudits != 2 {
+		t.Fatalf("per-license deletion audits = %d, want 2", perLicenseAudits)
+	}
+	summary := new(model.AuditLog)
+	if err := f.s.DB.NewSelect().Model(summary).
+		Where("entity = ? AND entity_id = ? AND action = ?",
+			model.AuditEntityLicenseCleanup, batchOperationID, model.AuditActionLicenseCleanupCompleted).
+		Scan(f.ctx); err != nil {
+		t.Fatalf("read bulk cleanup audit: %v", err)
+	}
+	if summary.ProductID != f.prodA.ID || summary.Changes["deleted_count"] != float64(2) ||
+		summary.Changes["skipped_count"] != float64(2) || summary.Changes["released_device_seats"] != float64(3) ||
+		summary.Changes["reason"] != "渠道清理" {
+		t.Fatalf("bulk cleanup audit changes = %v", summary.Changes)
+	}
+
+	var auditText string
+	if err := f.s.DB.NewRaw(
+		"SELECT COALESCE(string_agg(changes::text, ' '), '') FROM audit_logs WHERE (entity = ? AND entity_id = ?) OR changes->>'batch_operation_id' = ?",
+		model.AuditEntityLicenseCleanup, batchOperationID, batchOperationID,
+	).Scan(f.ctx, &auditText); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(out)
+	for _, secret := range []string{keyA, keyB, paidKey, activeKey, unselectedKey, deviceA1, deviceA2, deviceB} {
+		if strings.Contains(string(encoded), secret) || strings.Contains(auditText, secret) {
+			t.Fatalf("bulk cleanup response or audit leaked %q", secret)
+		}
+	}
+	if strings.Contains(auditText, active.ID) || strings.Contains(auditText, unselected.ID) {
+		t.Fatalf("bulk cleanup audit mentions an unselected license: %s", auditText)
+	}
+
+	reissued := &model.License{
+		ProductID:  f.prodA.ID,
+		PlanID:     plan.ID,
+		Email:      "bulk-reissued-" + f.suffix + "@example.com",
+		LicenseKey: keyA,
+		Status:     model.StatusActive,
+	}
+	if err := f.s.CreateLicense(f.ctx, reissued); err != nil {
+		t.Fatalf("reissue bulk-deleted key: %v", err)
+	}
+	if reissued.ID == revokedA.ID {
+		t.Fatalf("reissued license reused id %s", reissued.ID)
+	}
+}
+
+func TestCleanupLicensesAllRequiresFreshPreview(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	plan := newCleanupPlan(t, f, 7)
+	past := time.Now().UTC().Add(-48 * time.Hour)
+
+	first, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	second, _ := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "", &past)
+	previewBody := fmt.Sprintf(`{"product_id":%q}`, f.prodA.ID)
+	staleToken := cleanupSelectionToken(t, f, h, previewBody)
+
+	third, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	request := func(token string, confirm int) (int, map[string]any) {
+		body, _ := json.Marshal(map[string]any{
+			"product_id":      f.prodA.ID,
+			"selection_mode":  "all",
+			"selection_token": token,
+			"confirm_count":   confirm,
+		})
+		return f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(body), nil)
+	}
+
+	code, out := request(staleToken, 2)
+	if code != http.StatusConflict || errCode(out) != "LICENSE_CLEANUP_SCOPE_CHANGED" {
+		t.Fatalf("stale all-selection cleanup = %d %v, want 409 LICENSE_CLEANUP_SCOPE_CHANGED", code, out)
+	}
+	var remaining int
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?, ?)", first.ID, second.ID, third.ID).Scan(f.ctx, &remaining)
+	if remaining != 3 {
+		t.Fatalf("stale cleanup deleted rows: remaining=%d", remaining)
+	}
+
+	freshToken := cleanupSelectionToken(t, f, h, previewBody)
+	code, out = request(freshToken, 2)
+	if code != http.StatusBadRequest || errCode(out) != "LICENSE_CLEANUP_SELECTION_INVALID" {
+		t.Fatalf("wrong confirmation count = %d %v, want 400 LICENSE_CLEANUP_SELECTION_INVALID", code, out)
+	}
+
+	code, out = request(freshToken, 3)
+	if code != http.StatusOK {
+		t.Fatalf("all-selection cleanup = %d %v", code, out)
+	}
+	if cleanupData(out)["deleted_count"] != float64(3) || cleanupData(out)["skipped_count"] != float64(0) {
+		t.Fatalf("all-selection cleanup response = %v", cleanupData(out))
+	}
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?, ?)", first.ID, second.ID, third.ID).Scan(f.ctx, &remaining)
+	if remaining != 0 {
+		t.Fatalf("all-selection cleanup left %d licenses", remaining)
+	}
+}
+
+func TestCleanupLicensesScopeAndLimit(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	plan := newCleanupPlan(t, f, 7)
+	eligible, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	previewBody := fmt.Sprintf(`{"product_id":%q}`, f.prodA.ID)
+	token := cleanupSelectionToken(t, f, h, previewBody)
+	bound := &model.APIKey{ProductID: f.prodA.ID, Scopes: []string{model.ScopeLicensesWrite}}
+
+	otherProductBody, _ := json.Marshal(map[string]any{
+		"product_id":      f.prodB.ID,
+		"selection_mode":  "all",
+		"selection_token": token,
+		"confirm_count":   1,
+	})
+	code, out := f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(otherProductBody), bound)
+	if code != http.StatusForbidden || errCode(out) != "PRODUCT_SCOPE_MISMATCH" {
+		t.Fatalf("bound cleanup of another product = %d %v, want 403 PRODUCT_SCOPE_MISMATCH", code, out)
+	}
+
+	selectedBody, _ := json.Marshal(map[string]any{
+		"product_id":      f.prodA.ID,
+		"selection_mode":  "selected",
+		"license_ids":     []string{eligible.ID, f.licB.ID},
+		"selection_token": token,
+		"confirm_count":   2,
+	})
+	code, out = f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(selectedBody), nil)
+	if code != http.StatusOK {
+		t.Fatalf("cleanup with out-of-scope selection = %d %v", code, out)
+	}
+	data := cleanupData(out)
+	if data["deleted_count"] != float64(1) || data["skipped_count"] != float64(1) {
+		t.Fatalf("out-of-scope cleanup counters = %v", data)
+	}
+	skipped, _ := data["skipped_items"].([]any)
+	if len(skipped) != 1 || skipped[0].(map[string]any)["reason"] != store.LicenseCleanupSkipOutOfScope {
+		t.Fatalf("out-of-scope skipped items = %v", skipped)
+	}
+	var otherStillThere int
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id = ?", f.licB.ID).Scan(f.ctx, &otherStillThere)
+	if otherStillThere != 1 {
+		t.Fatalf("out-of-scope license was deleted (count=%d)", otherStillThere)
+	}
+
+	tooMany := make([]string, model.MaxLicenseCleanupBatch+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("limit-%03d", i)
+	}
+	limitBody, _ := json.Marshal(map[string]any{
+		"product_id":      f.prodA.ID,
+		"selection_mode":  "selected",
+		"license_ids":     tooMany,
+		"selection_token": "v1:token",
+		"confirm_count":   len(tooMany),
+	})
+	code, out = f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(limitBody), nil)
+	if code != http.StatusUnprocessableEntity || errCode(out) != "LICENSE_CLEANUP_LIMIT_EXCEEDED" {
+		t.Fatalf("over-limit cleanup = %d %v, want 422 LICENSE_CLEANUP_LIMIT_EXCEEDED", code, out)
+	}
+}
+
+func TestCleanupLicensesAuditFailureRollsBack(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	plan := newCleanupPlan(t, f, 7)
+	first, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	second, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	_ = addCleanupDevice(t, f, first, 1)
+	previewBody := fmt.Sprintf(`{"product_id":%q}`, f.prodA.ID)
+	token := cleanupSelectionToken(t, f, h, previewBody)
+
+	fn := "fail_cleanup_bulk_audit_" + strings.ReplaceAll(first.ID, "-", "")
+	if _, err := f.s.DB.ExecContext(f.ctx, fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'database unavailable'; END $$`, fn)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.s.DB.ExecContext(f.ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON audit_logs", fn))
+		_, _ = f.s.DB.ExecContext(f.ctx, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", fn))
+	})
+	if _, err := f.s.DB.ExecContext(f.ctx, fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON audit_logs FOR EACH ROW
+		WHEN (NEW.entity = 'license_cleanup' AND NEW.action = 'cleanup_completed')
+		EXECUTE FUNCTION %s()`, fn, fn)); err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"product_id":      f.prodA.ID,
+		"selection_mode":  "all",
+		"selection_token": token,
+		"confirm_count":   2,
+	})
+	code, out := f.call(h.CleanupLicenses, http.MethodPost, "/admin/licenses/cleanup", string(body), nil)
+	errObj, _ := out["error"].(map[string]any)
+	if code != http.StatusInternalServerError || errCode(out) != "INTERNAL_ERROR" ||
+		strings.Contains(fmt.Sprint(errObj["message"]), "database unavailable") {
+		t.Fatalf("bulk cleanup with failing audit = %d %v, want 500 without trigger detail", code, out)
+	}
+	var licenses, seats, audits int
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?)", first.ID, second.ID).Scan(f.ctx, &licenses)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM device_seats WHERE license_id = ?", first.ID).Scan(f.ctx, &seats)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM audit_logs WHERE (entity = ? AND entity_id IN (?, ?)) OR entity = ?",
+		model.AuditEntityLicense, first.ID, second.ID, model.AuditEntityLicenseCleanup).Scan(f.ctx, &audits)
+	if licenses != 2 || seats != 1 || audits != 0 {
+		t.Fatalf("failed bulk audit left partial state: licenses=%d seats=%d audits=%d", licenses, seats, audits)
 	}
 }
