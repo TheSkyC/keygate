@@ -1076,8 +1076,8 @@ func main() {
 		// accepted members, team changes for the owner alone.
 		portalLicenseGuard := handler.PortalLicenseGuard(db)
 		portalSeatMutationGuard := handler.PortalSeatOwnerGuard(db)
-		portal.POST("/usage", portalLicenseGuard, usageH.RecordUsage)
-		portal.POST("/usage/status", portalLicenseGuard, usageH.GetQuotaStatus)
+		portal.POST("/usage", portalLicenseGuard, usageH.RecordUsageFromPortal)
+		portal.POST("/usage/status", portalLicenseGuard, usageH.GetQuotaStatusFromPortal)
 		portal.POST("/seats", portalLicenseGuard, seatH.ListSeats)
 		portal.POST("/seats/add", portalSeatMutationGuard, seatH.AddSeat)
 		portal.POST("/seats/remove", portalSeatMutationGuard, seatH.RemoveSeat)

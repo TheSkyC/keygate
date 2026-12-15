@@ -77,6 +77,9 @@ type RecordUsageInput struct {
 	ProductID  string
 	IPAddress  string
 	PeerIP     string
+	// SkipIPPolicy marks session-authenticated portal routes. They are
+	// exempt from the license allowlist but are still IP-audited.
+	SkipIPPolicy bool
 }
 
 type RecordUsageResult struct {
@@ -104,11 +107,13 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (ou
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
-		LicenseID: lic.ID, Action: model.IPActionUsage,
-		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
-	}); err != nil {
-		return nil, err
+	if !in.SkipIPPolicy {
+		if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionUsage,
+			IPAddress: in.IPAddress, PeerIP: in.PeerIP,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
@@ -262,7 +267,18 @@ func (s *UsageService) GetQuotaStatus(ctx context.Context, licenseKey, feature, 
 
 // GetQuotaStatusWithIP is GetQuotaStatus for a public SDK request that
 // carries client attribution for the license IP audit.
-func (s *UsageService) GetQuotaStatusWithIP(ctx context.Context, licenseKey, feature, productID, ip, peer string) (out *QuotaStatus, err error) {
+func (s *UsageService) GetQuotaStatusWithIP(ctx context.Context, licenseKey, feature, productID, ip, peer string) (*QuotaStatus, error) {
+	return s.getQuotaStatus(ctx, licenseKey, feature, productID, ip, peer, true)
+}
+
+// GetQuotaStatusForPortal is GetQuotaStatusWithIP for the
+// session-authenticated customer portal. Portal routes are exempt from
+// the license allowlist but remain IP-audited.
+func (s *UsageService) GetQuotaStatusForPortal(ctx context.Context, licenseKey, feature, productID, ip, peer string) (*QuotaStatus, error) {
+	return s.getQuotaStatus(ctx, licenseKey, feature, productID, ip, peer, false)
+}
+
+func (s *UsageService) getQuotaStatus(ctx context.Context, licenseKey, feature, productID, ip, peer string, enforceIPPolicy bool) (out *QuotaStatus, err error) {
 	if normalized := normalizeRequestIP(ip); normalized != "" {
 		ip = normalized
 	}
@@ -270,11 +286,13 @@ func (s *UsageService) GetQuotaStatusWithIP(ctx context.Context, licenseKey, fea
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
-		LicenseID: lic.ID, Action: model.IPActionUsageStatus,
-		IPAddress: ip, PeerIP: peer,
-	}); err != nil {
-		return nil, err
+	if enforceIPPolicy {
+		if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, Action: model.IPActionUsageStatus,
+			IPAddress: ip, PeerIP: peer,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	defer func() {
 		outcome, reason := model.IPOutcomeAllowed, ""
