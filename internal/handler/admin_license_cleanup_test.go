@@ -214,6 +214,76 @@ func cleanupSelectionToken(t *testing.T, f *apiFixture, h *AdminHandler, body st
 	return token
 }
 
+func TestLicenseListAndDetailExposeCleanupEligibility(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	plan := newCleanupPlan(t, f, 7)
+
+	clean, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	paid, _ := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "", nil)
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("payment_provider = ?", "stripe").
+		Where("id = ?", paid.ID).
+		Exec(f.ctx); err != nil {
+		t.Fatalf("mark cleanup license paid: %v", err)
+	}
+	subscribed, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	addCleanupSubscription(t, f, subscribed, plan)
+
+	code, out := f.call(h.ListLicenses, http.MethodGet,
+		"/admin/licenses?product_id="+f.prodA.ID+"&limit=200", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list licenses = %d %v", code, out)
+	}
+	data := cleanupData(out)
+	assessments, ok := data["license_cleanup"].(map[string]any)
+	if !ok {
+		t.Fatalf("list response has no license_cleanup map: %v", data)
+	}
+	assertAssessment := func(name string, raw any, deletable bool, reason model.LicenseCleanupReason) {
+		t.Helper()
+		got, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("%s assessment = %T %v", name, raw, raw)
+		}
+		if got["deletable"] != deletable {
+			t.Fatalf("%s deletable = %v, want %v (%v)", name, got["deletable"], deletable, got)
+		}
+		if reason == "" {
+			if _, present := got["reason"]; present {
+				t.Fatalf("%s unexpected reason in %v", name, got)
+			}
+		} else if got["reason"] != string(reason) {
+			t.Fatalf("%s reason = %v, want %q", name, got["reason"], reason)
+		}
+	}
+	assertAssessment("clean list item", assessments[clean.ID], true, "")
+	assertAssessment("paid list item", assessments[paid.ID], false, model.LicenseCleanupReasonPaymentRecord)
+	assertAssessment("subscribed list item", assessments[subscribed.ID], false, model.LicenseCleanupReasonSubscriptionRecord)
+
+	for _, tc := range []struct {
+		name      string
+		license   *model.License
+		deletable bool
+		reason    model.LicenseCleanupReason
+	}{
+		{name: "clean", license: clean, deletable: true},
+		{name: "paid", license: paid, reason: model.LicenseCleanupReasonPaymentRecord},
+		{name: "subscribed", license: subscribed, reason: model.LicenseCleanupReasonSubscriptionRecord},
+	} {
+		code, detail := f.call(h.GetLicense, http.MethodGet, "/admin/licenses/"+tc.license.ID, "", nil,
+			gin.Param{Key: "id", Value: tc.license.ID})
+		if code != http.StatusOK {
+			t.Fatalf("detail of %s license = %d %v", tc.name, code, detail)
+		}
+		detailData := cleanupData(detail)
+		if _, leaked := detailData["HasSubscription"]; leaked {
+			t.Fatalf("detail of %s license leaked HasSubscription: %v", tc.name, detailData)
+		}
+		assertAssessment(tc.name+" detail item", detailData["cleanup"], tc.deletable, tc.reason)
+	}
+}
+
 func TestPreviewLicenseCleanup(t *testing.T) {
 	f := newAPIFixture(t)
 	h := &AdminHandler{Store: f.s}

@@ -514,9 +514,14 @@ type License struct {
 	// at all. Both counts exist because a floating license can still
 	// activate devices; which one means "how full is it" depends on
 	// the plan's license_model.
-	ActiveSessionCount int             `bun:"active_session_count,scanonly" json:"active_session_count"`
-	Seats              []*Seat         `bun:"rel:has-many,join:id=license_id" json:"seats,omitempty"`
-	Addons             []*LicenseAddon `bun:"rel:has-many,join:id=license_id" json:"addons,omitempty"`
+	ActiveSessionCount int `bun:"active_session_count,scanonly" json:"active_session_count"`
+	// HasSubscription is filled by the store before the admin cleanup
+	// assessment is computed. It is not part of the license payload:
+	// subscription links are already represented by the public Stripe
+	// fields, while legacy/back-office relationships stay private.
+	HasSubscription bool            `bun:"-" json:"-"`
+	Seats           []*Seat         `bun:"rel:has-many,join:id=license_id" json:"seats,omitempty"`
+	Addons          []*LicenseAddon `bun:"rel:has-many,join:id=license_id" json:"addons,omitempty"`
 
 	// SeatLimit and ActivationLimit are what the licence holds, as
 	// Limits works them out; set by FillLimits wherever the plan is

@@ -2760,7 +2760,16 @@ func (h *AdminHandler) ListLicenses(c *gin.Context) {
 	// the payload. The key itself comes from RevealLicenseKey.
 	hints, prefixes := h.licenseKeyHints(licenses)
 	model.FillLimits(licenses...)
-	listOK(c, "licenses", licenses, total, page, gin.H{"license_key_hints": hints, "license_key_prefixes": prefixes})
+	cleanup := make(map[string]model.LicenseCleanupAssessment, len(licenses))
+	now := time.Now().UTC()
+	for _, l := range licenses {
+		cleanup[l.ID] = model.AssessLicenseCleanup(l, l.HasSubscription, now)
+	}
+	listOK(c, "licenses", licenses, total, page, gin.H{
+		"license_key_hints":    hints,
+		"license_key_prefixes": prefixes,
+		"license_cleanup":      cleanup,
+	})
 }
 
 func (h *AdminHandler) GetLicense(c *gin.Context) {
@@ -2785,6 +2794,7 @@ func (h *AdminHandler) GetLicense(c *gin.Context) {
 	}
 	out := licenseWithHint{License: l, KeyUsable: true}
 	out.LicenseKeyPrefix, out.LicenseKeyHint = h.licenseKeyHint(l)
+	out.Cleanup = model.AssessLicenseCleanup(l, l.HasSubscription, time.Now().UTC())
 	if err := service.LicenseUsable(l); err != nil {
 		out.KeyUsable, out.KeyUnusableReason = false, apperrCode(err)
 	}
@@ -3039,6 +3049,10 @@ type licenseWithHint struct {
 	// offers to resend the key only when it works.
 	KeyUsable         bool   `json:"key_usable"`
 	KeyUnusableReason string `json:"key_unusable_reason,omitempty"`
+	// Cleanup is the server's permanent-delete eligibility assessment.
+	// The UI must not infer it from status alone: payment and
+	// subscription protections live outside the license's status field.
+	Cleanup model.LicenseCleanupAssessment `json:"cleanup"`
 }
 
 // apperrCode is the machine-readable code of an apperr error, or

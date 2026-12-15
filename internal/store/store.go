@@ -1632,6 +1632,9 @@ func (s *Store) ListLicenses(ctx context.Context, f LicenseListFilter) ([]*model
 	if err := s.fillFloatingCounts(ctx, out); err != nil {
 		return nil, 0, err
 	}
+	if err := s.fillSubscriptionFlags(ctx, out); err != nil {
+		return nil, 0, err
+	}
 	return out, total, nil
 }
 
@@ -1710,6 +1713,38 @@ func (s *Store) fillActivationCounts(ctx context.Context, licenses []*model.Lice
 	}
 	for _, l := range licenses {
 		l.ActivationCount = counts[l.ID]
+	}
+	return nil
+}
+
+// fillSubscriptionFlags marks licenses that still have a subscriptions row.
+// The admin cleanup assessment uses it to avoid deleting billing history,
+// even when the license row no longer carries a Stripe/PayPal identifier.
+func (s *Store) fillSubscriptionFlags(ctx context.Context, licenses []*model.License) error {
+	if len(licenses) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(licenses))
+	for _, l := range licenses {
+		ids = append(ids, l.ID)
+	}
+	var rows []struct {
+		LicenseID string `bun:"license_id"`
+	}
+	err := s.DB.NewSelect().Model((*model.Subscription)(nil)).
+		Column("license_id").
+		Where("license_id IN (?)", bun.List(ids)).
+		GroupExpr("license_id").
+		Scan(ctx, &rows)
+	if err != nil {
+		return err
+	}
+	withSubscription := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		withSubscription[row.LicenseID] = true
+	}
+	for _, l := range licenses {
+		l.HasSubscription = withSubscription[l.ID]
 	}
 	return nil
 }
