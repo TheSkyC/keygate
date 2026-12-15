@@ -81,6 +81,40 @@ info:
     INSUFFICIENT_SCOPE`; a signed-in user who is not an admin, `403
     FORBIDDEN`.
 
+    ## License IP policy and usage audit
+
+    Each license has two administrator-only controls, both off by default:
+
+    - **IP allowlist** (`ip_whitelist_enabled`): when enabled, public
+      SDK requests that use the license must come from a configured
+      IPv4/IPv6 address or CIDR. It applies to activate, verify,
+      entitlements, usage, usage status, floating checkout, floating
+      heartbeat, license-gated downloads, and license-key update feeds.
+      `POST /license/deactivate` and `POST /license/floating/checkin`
+      are exempt so a customer can always release a device or session.
+      A non-matching address answers `403 IP_NOT_ALLOWED`; an enabled
+      policy with no usable client IP answers `403 IP_UNAVAILABLE`.
+      Public errors never disclose the allowlist. Admin routes, portal
+      routes, and public catalogue metadata are not subject to it.
+    - **One device seat per IP** (`device_seat_ip_limit_enabled`): on a
+      device-scoped license, a new device seat is refused with `409
+      DEVICE_SEAT_IP_LIMIT` when the same license already has a
+      non-revoked seat whose `claim_ip` is the current client IP.
+      Repeat activations and verifications of an existing seat are not
+      checked. A revoked seat releases its IP; an expired but
+      non-revoked seat keeps occupying it. Restoring a revoked seat
+      rechecks the IP. Enabling the switch does not retroactively
+      invalidate historical seats.
+
+    The server uses the same trusted-proxy-aware effective client IP
+    (`TRUSTED_PROXIES`) for policy checks and records it in the
+    license's IP summary. A separate direct peer address may be kept in
+    sampled events. Summary rows are retained with the license; detail
+    events are sampled (at most once per IP per 24 hours for repeated
+    polling, plus first-seen, IP-change, lifecycle, and policy events)
+    and retained for 90 days. IP policy and IP history are visible only
+    through admin APIs, never through the customer portal.
+
     ## Idempotency
 
     `POST /license/activate`, `POST /license/usage` and `POST
@@ -453,6 +487,9 @@ paths:
           request. When omitted, the server generates the nonce.
         - An unknown key counts as a failure for the brute force lockout
           (see the top-level docs)
+        - Subject to the license's IP allowlist and, for a device-scoped
+          license with `device_seat_ip_limit_enabled`, to the per-IP seat
+          claim limit.
         - Supports the `Idempotency-Key` header for safe retries
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -510,6 +547,9 @@ paths:
             people than seats and this member joined beyond the limit.
             `DEVICE_SEAT_EXPIRED` or `DEVICE_SEAT_REVOKED`: the device
             already owns a seat that is no longer usable for reactivation.
+            `IP_NOT_ALLOWED`: the current effective client IP is not in
+            the license's allowlist. `IP_UNAVAILABLE`: the allowlist is
+            enabled but no usable client IP is available.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: |
@@ -524,6 +564,7 @@ paths:
             - `FLOATING_LICENSE`: the plan is floating; use floating checkout
             - `DEVICE_HELD`: a member's key on the device of another key on the license; the license owner can remove that device in the portal, after which the member activates it as their own
             - `TRIAL_ALREADY_USED`: a free trial on a device whose trial of the product went to another license (one trial per device; see docs/device-trials.md)
+            - `DEVICE_SEAT_IP_LIMIT`: the per-IP device seat switch is on and this IP already claims a non-revoked seat on the license
             - `IDEMPOTENCY_IN_FLIGHT`: concurrent retry, try again (`Retry-After: 1`)
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "413":
@@ -587,6 +628,8 @@ paths:
         "400":
           description: "`BAD_REQUEST`: missing fields, blank or too long identifier, or invalid `nonce`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: |
             `LICENSE_NOT_FOUND`: one answer for a license that doesn't
@@ -616,7 +659,8 @@ paths:
         its slots. A member's key removes only that member's
         devices; another device answers as an unknown key would.
         `identifier` is trimmed first; blank or longer than 256 bytes is
-        refused with 400.
+        refused with 400. This endpoint is exempt from the license IP
+        allowlist so customers can always release devices.
       requestBody:
         required: true
         content:
@@ -691,6 +735,8 @@ paths:
         "400":
           description: "`BAD_REQUEST`: `license_key` missing"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: "`LICENSE_NOT_FOUND`: unknown key, or a license that is not usable now"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -758,6 +804,8 @@ paths:
             - `NO_QUOTA`: the license has no quota entitlement for this feature
             - `INVALID_INPUT`: `quantity` so large the counter would overflow
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: "`LICENSE_NOT_FOUND`: unknown key, or a license that is not usable now"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -816,6 +864,8 @@ paths:
         "400":
           description: "`BAD_REQUEST`: missing fields"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: |
             `LICENSE_NOT_FOUND`: unknown key, or a license that is not
@@ -878,6 +928,8 @@ paths:
             `BAD_REQUEST`: missing fields, blank or too long identifier,
             label too long. Also `INVALID_IDEMPOTENCY_KEY`.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: |
             `LICENSE_NOT_FOUND`: unknown key, a license that is not usable
@@ -905,7 +957,9 @@ paths:
         Releases the identifier's session. A member's key releases
         only that member's session. Answers 200 whether or not a session
         was held (or released). `identifier` is trimmed first; blank or
-        longer than 256 bytes is refused with 400.
+        longer than 256 bytes is refused with 400. This endpoint is
+        exempt from the license IP allowlist so sessions can always be
+        released.
       requestBody:
         required: true
         content:
@@ -991,6 +1045,8 @@ paths:
         "400":
           description: "`BAD_REQUEST`: missing fields, blank or too long identifier"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: |
             `SESSION_NOT_FOUND`: no live session for this identifier;
@@ -1090,6 +1146,9 @@ paths:
           description: |
             `UPDATES_EXPIRED`: the requested release was published
             after the license's maintenance period ended.
+            `IP_NOT_ALLOWED`: the current effective client IP is not in
+            the license's allowlist. `IP_UNAVAILABLE`: the allowlist is
+            enabled but no usable client IP is available.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: |
@@ -1266,6 +1325,8 @@ paths:
         "400":
           description: Invalid platform / channel / limit, or a `license_key` query parameter
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: Unknown product_slug, a product without releases, or an unknown or unusable license key or token
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1305,6 +1366,8 @@ paths:
         "400":
           description: Invalid platform / channel / limit, or a `license_key` query parameter
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: Unknown product_slug, a product without releases, or an unknown or unusable license key or token
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1371,6 +1434,8 @@ paths:
         "400":
           description: Unknown platform, or no platform from the path, the channel name or rid
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: Unknown product_slug, no such release, or an unknown or unusable license key or token
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1431,6 +1496,8 @@ paths:
         "400":
           description: Invalid platform / channel, or a `license_key` query parameter
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          $ref: "#/components/responses/LicenseIPPolicyDenied"
         "404":
           description: Unknown product_slug, a product without releases, or an unknown or unusable license key or token
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -5322,6 +5389,300 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /admin/licenses/{id}/ip-policy:
+    get:
+      tags: [Admin Licenses]
+      summary: Get a license's IP policy
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Returns the two default-off policy
+        switches, the allowlist entries, and historical device-seat hints.
+        This endpoint and all license IP history are admin-only and never
+        appear in the customer portal.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      responses:
+        "200":
+          description: The license's IP policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/LicenseIPPolicy" }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    patch:
+      tags: [Admin Licenses]
+      summary: Update a license's IP policy switches
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Updates only the switches present in
+        the body. Enabling `ip_whitelist_enabled` with an empty allowlist
+        answers `400 IP_ALLOWLIST_EMPTY`; add an entry first. Enabling
+        `device_seat_ip_limit_enabled` does not revoke or invalidate
+        historical seats. Every actual switch change writes an
+        `ip_policy_updated` audit log entry without a license key or
+        device fingerprint.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                ip_whitelist_enabled: { type: boolean }
+                device_seat_ip_limit_enabled: { type: boolean }
+      responses:
+        "200":
+          description: The updated IP policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/LicenseIPPolicy" }
+        "400":
+          description: "`BAD_REQUEST`: no switch supplied or invalid body; `IP_ALLOWLIST_EMPTY`: the allowlist has no entries to enable"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/ip-allowlist:
+    post:
+      tags: [Admin Licenses]
+      summary: Add a license IP allowlist entry
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Accepts an IPv4/IPv6 address or CIDR
+        and stores it in normalized form (single addresses become `/32`
+        or `/128`). The entry is inert while `ip_whitelist_enabled` is
+        off. Duplicate normalized CIDRs answer `409 IP_ALLOWLIST_CONFLICT`.
+        The addition writes an `ip_allowlist_added` audit log entry.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cidr]
+              properties:
+                cidr:
+                  type: string
+                  example: "203.0.113.0/24"
+                  description: An IPv4/IPv6 address or CIDR.
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: The normalized allowlist entry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/LicenseIPAllowlist" }
+        "400":
+          description: "`BAD_REQUEST`: missing `cidr` or invalid body; `IP_ALLOWLIST_INVALID_CIDR`: not a valid IPv4/IPv6 address or CIDR"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: "`IP_ALLOWLIST_CONFLICT`: the normalized CIDR is already on this license's allowlist"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/ip-allowlist/{entry_id}:
+    delete:
+      tags: [Admin Licenses]
+      summary: Remove a license IP allowlist entry
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Removing the last entry while
+        `ip_whitelist_enabled` is on is refused with
+        `400 IP_ALLOWLIST_EMPTY`; disable the allowlist first. Removal
+        writes an `ip_allowlist_removed` audit log entry.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: entry_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: The entry was removed
+        "400":
+          description: "`IP_ALLOWLIST_EMPTY`: cannot delete the last entry while the IP allowlist is enabled"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: "`NOT_FOUND`: unknown license; `IP_ALLOWLIST_NOT_FOUND`: no such entry on this license"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/ip-activity:
+    get:
+      tags: [Admin Licenses]
+      summary: List license IP usage totals
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Returns one row per IP address that
+        used the license, newest activity first, with exact use and
+        blocked counts. Summary rows are kept for the lifetime of the
+        license. Use `/ip-events` for the sampled detail behind a row.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - name: ip
+          in: query
+          description: Optional exact IPv4 or IPv6 address.
+          schema: { type: string }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: A page of per-IP usage totals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Page"
+                      - type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/LicenseIPActivity" }
+        "400":
+          description: "`INVALID_IP`: the `ip` filter is not a valid IPv4/IPv6 address"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/{id}/ip-events:
+    get:
+      tags: [Admin Licenses]
+      summary: List sampled license IP events
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Returns sampled IP-use and policy
+        decision events, newest first. Repeated polling on a known IP is
+        recorded at most once per 24 hours; first-seen addresses, IP
+        changes, lifecycle actions, policy blocks, and explicit policy
+        decisions are recorded as they occur. Detail events are retained
+        for 90 days, while `/ip-activity` totals remain with the license.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - name: ip
+          in: query
+          description: Optional exact IPv4 or IPv6 address.
+          schema: { type: string }
+        - name: action
+          in: query
+          description: Optional license IP action.
+          schema: { $ref: "#/components/schemas/LicenseIPAction" }
+        - name: outcome
+          in: query
+          description: Optional policy outcome.
+          schema: { $ref: "#/components/schemas/LicenseIPOutcome" }
+        - name: from
+          in: query
+          description: Inclusive start time; RFC3339 timestamp or YYYY-MM-DD date.
+          schema: { type: string }
+        - name: to
+          in: query
+          description: Exclusive end time; RFC3339 timestamp or YYYY-MM-DD date. Must be after `from`.
+          schema: { type: string }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: A page of sampled IP events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/Page"
+                      - type: object
+                        properties:
+                          items:
+                            type: array
+                            items: { $ref: "#/components/schemas/LicenseIPEvent" }
+        "400":
+          description: "`INVALID_IP`, `INVALID_ACTION`, `INVALID_OUTCOME`, `INVALID_TIME`, or `INVALID_TIME_RANGE`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /admin/licenses/{id}/addons:
     get:
       tags: [Admin Licenses]
@@ -7561,6 +7922,13 @@ components:
     AdminLicenseNotFound:
       description: "`NOT_FOUND`: license not found"
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    LicenseIPPolicyDenied:
+      description: |
+        `IP_NOT_ALLOWED`: the current effective client IP is not in the
+        license's allowlist. `IP_UNAVAILABLE`: the allowlist is enabled
+        but no usable client IP is available (fail-closed). Allowlist
+        contents are never disclosed in this response.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     AdminReleaseNotFound:
       description: "`NOT_FOUND` or `RELEASE_NOT_FOUND`: release not found"
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -8182,7 +8550,9 @@ components:
         identifier: { type: string }
         identifier_type: { type: string, enum: [device, user] }
         label: { type: string }
-        ip_address: { type: string }
+        ip_address: { type: string, description: First successful activation IP; kept for compatibility }
+        last_ip: { type: string, description: Most recent effective client IP used for this activation }
+        last_seen_at: { type: string, format: date-time, description: Most recent successful use of this activation }
         last_verified: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         seat_id:
@@ -8213,6 +8583,19 @@ components:
           type: string
           enum: [device]
         device_label: { type: string, description: "Human-readable device label, when supplied at activation" }
+        claim_ip:
+          type: string
+          description: |
+            Normalized IP that claimed this seat. Set once at seat creation
+            and unchanged by later verification; omitted for historical
+            seats whose activation had no usable IP to backfill.
+        last_ip:
+          type: string
+          description: Most recent effective client IP that used this seat
+        last_seen_at:
+          type: string
+          format: date-time
+          description: Most recent successful use of this seat
         activation_term_minutes:
           type: integer
           description: Term frozen for this seat; the first successful activation sets the deadline from this value
@@ -8245,6 +8628,86 @@ components:
         active: { type: integer }
         expired: { type: integer }
         revoked: { type: integer }
+
+    LicenseIPAction:
+      type: string
+      description: SDK operation that observed the IP address.
+      enum:
+        - activate
+        - verify
+        - deactivate
+        - usage
+        - usage_status
+        - entitlement
+        - floating_checkout
+        - floating_heartbeat
+        - floating_checkin
+        - download
+        - feed
+
+    LicenseIPOutcome:
+      type: string
+      enum: [allowed, blocked, failed]
+
+    LicenseIPAllowlist:
+      type: object
+      description: One normalized IPv4/IPv6 address or CIDR allowed to use the license.
+      properties:
+        id: { type: string, format: uuid }
+        cidr: { type: string, example: "203.0.113.0/24" }
+        note: { type: string, maxLength: 500 }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    LicenseIPPolicy:
+      type: object
+      description: Admin-only IP policy and historical device-seat hints for one license.
+      properties:
+        ip_whitelist_enabled:
+          type: boolean
+          description: Whether public SDK use must match the allowlist.
+        device_seat_ip_limit_enabled:
+          type: boolean
+          description: Whether one IP may claim at most one non-revoked device seat on this license.
+        allowlist:
+          type: array
+          items: { $ref: "#/components/schemas/LicenseIPAllowlist" }
+        device_seat_ip_conflicts:
+          type: integer
+          description: Number of distinct claim IPs currently held by more than one non-revoked device seat.
+        device_seats_missing_claim_ip:
+          type: integer
+          description: Number of non-revoked device seats without a recorded claim IP.
+
+    LicenseIPActivity:
+      type: object
+      description: Per-license, per-IP aggregate retained for the lifetime of the license.
+      properties:
+        ip_address: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        use_count: { type: integer, format: int64 }
+        blocked_count: { type: integer, format: int64 }
+        last_action: { $ref: "#/components/schemas/LicenseIPAction" }
+        last_outcome: { $ref: "#/components/schemas/LicenseIPOutcome" }
+
+    LicenseIPEvent:
+      type: object
+      description: |
+        One sampled IP-use or policy-decision event. Detail rows are
+        retained for 90 days, while LicenseIPActivity totals remain.
+      properties:
+        id: { type: string, format: uuid }
+        activation_id: { type: string, format: uuid }
+        device_seat_id: { type: string, format: uuid }
+        device_ref: { type: string, description: Non-reversible device reference; full fingerprints are never returned }
+        action: { $ref: "#/components/schemas/LicenseIPAction" }
+        outcome: { $ref: "#/components/schemas/LicenseIPOutcome" }
+        reason_code: { type: string, example: "IP_NOT_ALLOWED" }
+        ip_address: { type: string }
+        peer_ip: { type: string, description: Direct peer address, before trusted-proxy handling, when available }
+        created_at: { type: string, format: date-time }
 
     RotatedLicenseKey:
       type: object

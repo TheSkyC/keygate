@@ -87,7 +87,9 @@ the first page. This changed: these lists used to return every row.
 
 Paginated resource keys: `addons`, `api_keys`, `audit_logs`,
 `deliveries`, `events`, `licenses`, `members`, `plans`, `products`,
-`releases`, `seats`, `sessions`, `users`, `webhooks`.
+`releases`, `seats`, `sessions`, `users`, `webhooks`. The license IP
+endpoints (`/admin/licenses/{id}/ip-activity` and `/ip-events`) use
+`items`, as shown in `openapi.yaml`.
 
 Some endpoints answer with a bounded collection and no paging at all:
 `/portal/licenses`, `/products/:slug/plans`, `/admin/system/migrations`
@@ -120,6 +122,78 @@ silently**. Do not write one sorting helper and point it at every list.
   `/portal/licenses/:license_key/activations` carries the key in the path;
   the server redacts that segment before logging and an SDK's own
   logging should too.
+
+## License IP policy and audit
+
+IP policy and IP history are administrator-only features. They are not
+exposed through the customer portal, and their contents never appear in
+public SDK responses.
+
+### IP allowlist
+
+- Each license has an `ip_whitelist_enabled` switch, off by default. The
+  allowlist is IPv4/IPv6 addresses and CIDRs only; there is no blacklist.
+  Single addresses are normalized to `/32` or `/128`.
+- While enabled, the allowlist applies to public SDK calls that use a
+  license: activate, verify, entitlements, usage, usage status, floating
+  checkout, floating heartbeat, license-gated downloads, and license-key
+  update feeds.
+- `POST /license/deactivate` and `POST /license/floating/checkin` are
+  exempt so a customer can always release a device or session. Admin
+  routes, portal routes, and public catalogue metadata are also exempt.
+- Enabling the allowlist with no entries is `400 IP_ALLOWLIST_EMPTY`.
+  Deleting the last entry while the allowlist is enabled is also
+  `400 IP_ALLOWLIST_EMPTY`; disable the allowlist first.
+- A request from a non-matching IP answers `403 IP_NOT_ALLOWED`. If the
+  allowlist is enabled but no usable effective client IP is available,
+  the request fails closed with `403 IP_UNAVAILABLE`.
+- Public errors never include the allowlist or the matching CIDR.
+
+### One device seat per IP
+
+- Each license has a `device_seat_ip_limit_enabled` switch, off by
+  default. It applies to device-scoped licenses.
+- When creating a **new** device seat, if the license already has a
+  non-revoked seat whose `claim_ip` matches the current effective client
+  IP, the request answers `409 DEVICE_SEAT_IP_LIMIT`.
+- Repeat activations and verifications of an existing seat are not
+  checked against `claim_ip`. Revoked seats stop occupying their IP.
+  Expired but non-revoked seats keep occupying it. Restoring a revoked
+  seat rechecks the IP under the same per-license lock.
+- Enabling the switch does not retroactively revoke historical seats.
+  Historical duplicate IP groups and non-revoked seats missing a claim
+  IP are reported in the admin policy response.
+
+### IP usage audit
+
+- The server records the trusted-proxy-aware effective client IP from
+  `TRUSTED_PROXIES` and keeps the direct peer address separately where
+  available. IP usage does not replace rate limiting or brute-force
+  protection.
+- Per-license, per-IP `use_count`, `blocked_count`, first/last seen, and
+  last action/outcome are kept for the lifetime of the license.
+- Detail events are append-only and sampled: repeated polling on a known
+  IP writes at most one detail row per 24 hours, while first-seen IPs,
+  IP changes, lifecycle actions, policy blocks, and explicit policy
+  decisions write immediately. Detail events are retained for 90 days.
+- Admin IP endpoints support `from` (inclusive) and `to` (exclusive),
+  RFC3339 or `YYYY-MM-DD`, plus IP, action, and outcome filters.
+- `GET /admin/audit-logs` also accepts an exact `ip` filter. Policy and
+  allowlist changes write `ip_policy_updated`, `ip_allowlist_added`, and
+  `ip_allowlist_removed` entries.
+- IP event rows do not contain a full license key, signing token, full
+  device fingerprint, or allowlist contents. IP history is not sent in
+  webhooks by default.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `IP_NOT_ALLOWED` | 403 | Effective client IP is not in the license allowlist |
+| `IP_UNAVAILABLE` | 403 | Allowlist is enabled but no usable effective client IP is available |
+| `DEVICE_SEAT_IP_LIMIT` | 409 | Current IP already claims a non-revoked device seat on the license |
+| `IP_ALLOWLIST_EMPTY` | 400 | Enable or last-entry deletion would leave an enabled allowlist empty |
+| `IP_ALLOWLIST_INVALID_CIDR` | 400 | Admin allowlist entry is not a valid IPv4/IPv6 address or CIDR |
+| `IP_ALLOWLIST_CONFLICT` | 409 | Admin allowlist entry already exists after normalization |
+| `INVALID_IP` | 400 | An IP filter is not a valid IPv4/IPv6 address |
 
 ## Idempotency
 
