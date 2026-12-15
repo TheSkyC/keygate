@@ -219,10 +219,10 @@ func TestLicenseIPEventsSampleAndPrune(t *testing.T) {
 	}
 
 	if _, err := s.DB.ExecContext(ctx, `
-		UPDATE license_ip_summary
-		   SET last_seen_at = now() - interval '25 hours'
+		UPDATE license_ip_events
+		   SET created_at = now() - interval '25 hours'
 		 WHERE license_id = ? AND ip_address = ?`, lic.ID, "203.0.113.44"); err != nil {
-		t.Fatalf("age summary bucket: %v", err)
+		t.Fatalf("age event bucket: %v", err)
 	}
 	record()
 	_, afterBucket, err := s.ListLicenseIPEvents(ctx, lic.ID, store.LicenseIPEventFilter{}, 0, 50)

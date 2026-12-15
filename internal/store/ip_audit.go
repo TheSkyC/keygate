@@ -323,16 +323,19 @@ func (s *Store) RecordLicenseIPUsage(ctx context.Context, in LicenseIPUsageInput
 	}
 	defer tx.Rollback()
 
-	// Detail events are sampled on a 24-hour bucket per license/IP. A new
-	// address and an explicit policy/lifecycle event always write a row;
-	// repeated polling on a known address updates only the aggregate until
-	// the bucket is due again.
+	// Detail events are sampled on a 24-hour bucket per license/IP. The
+	// bucket is measured from the newest detail row, not from the aggregate
+	// row: the aggregate is refreshed by every request, so using it here
+	// would suppress periodic samples for a continuously polling client. A
+	// new address and an explicit policy/lifecycle event always write a row.
 	var eventDue bool
 	if err := tx.NewRaw(`
 		SELECT COALESCE((
-			SELECT last_seen_at <= now() - interval '24 hours'
-			  FROM license_ip_summary
+			SELECT created_at <= now() - interval '24 hours'
+			  FROM license_ip_events
 			 WHERE license_id = ? AND ip_address = ?
+			 ORDER BY created_at DESC
+			 LIMIT 1
 		), true)`, in.LicenseID, ip).Scan(ctx, &eventDue); err != nil {
 		return err
 	}
