@@ -466,6 +466,39 @@ const en = {
   "licenses.deviceSeatsRestoreHint":
     "Restoring clears the revocation only. If the deadline has already passed, extend the seat or set a new deadline to make it usable again.",
   "licenses.deviceSeatsGone": "This device seat no longer exists on this license.",
+  "licenses.deletePermanently": "Permanently delete & release key",
+  "licenses.deletePermanentlyTitle": "Permanently delete this license?",
+  "licenses.deletePermanentlyDesc":
+    "This deletes the license and its activation/device-seat records. The license key will be free to create again, but this license cannot be restored.",
+  "licenses.deleteIrreversible": "This deletion cannot be undone.",
+  "licenses.deleteOfflineTokenWarning":
+    "Offline tokens already issued can remain valid until their original expiry (exp); deleting the server record does not revoke them immediately.",
+  "licenses.deleteReason": "Cleanup reason (optional)",
+  "licenses.deleteReasonPlaceholder": "Example: test license, unused batch, or sales channel",
+  "licenses.deleteConfirmLabel": "Type DELETE to confirm",
+  "licenses.deleteConfirm": "Permanently delete",
+  "licenses.deleteSuccess": "License {key} deleted; the key can now be reused.",
+  "licenses.deleteUnavailable": "Not deletable: {reason}",
+  "licenses.deviceSeatsConsumed": "Consumed device seats",
+  "licenses.activationCount": "Activations",
+  "licenses.cleanupReason.still_active": "still active or within its grace period",
+  "licenses.cleanupReason.suspended": "suspended and recoverable",
+  "licenses.cleanupReason.payment_record": "has a payment record",
+  "licenses.cleanupReason.subscription_record": "has a subscription record",
+  "licenses.cleanupReason.invalid_status": "status does not allow deletion",
+  "licenses.cleanupReason.not_found": "license no longer exists",
+  "licenses.cleanupReason.out_of_scope": "outside the current cleanup scope",
+  "licenses.cleanupError.stillActive": "This license is still active or within its grace period.",
+  "licenses.cleanupError.suspended": "Suspended licenses are recoverable and cannot be deleted.",
+  "licenses.cleanupError.paymentRecord": "Licenses with payment records are protected from cleanup.",
+  "licenses.cleanupError.subscriptionRecord": "Licenses with subscription records are protected from cleanup.",
+  "licenses.cleanupError.notDeletable": "This license does not meet the permanent-deletion rules.",
+  "licenses.cleanupError.notFound": "This license no longer exists. Refresh the list.",
+  "licenses.cleanupError.scopeChanged": "The cleanup scope changed. Refresh the preview before trying again.",
+  "licenses.cleanupError.selectionInvalid":
+    "The selected cleanup request is invalid. Refresh the preview and select again.",
+  "licenses.cleanupError.limitExceeded":
+    "Too many licenses are selected. Narrow the filters or clean up in smaller batches.",
 
   // API Keys
   "apiKeys.title": "API Keys",

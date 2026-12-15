@@ -510,8 +510,7 @@ export const admin = {
     del<LicenseDeletionResult>(`/admin/licenses/${id}`, data),
   previewLicenseCleanup: (data: LicenseCleanupFilter) =>
     post<LicenseCleanupPreview>("/admin/licenses/cleanup/preview", data),
-  cleanupLicenses: (data: LicenseCleanupBulkRequest) =>
-    post<LicenseCleanupBulkResult>("/admin/licenses/cleanup", data),
+  cleanupLicenses: (data: LicenseCleanupBulkRequest) => post<LicenseCleanupBulkResult>("/admin/licenses/cleanup", data),
 
   deleteActivation: (id: string) => del(`/admin/activations/${id}`),
 

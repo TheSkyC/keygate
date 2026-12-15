@@ -485,6 +485,38 @@ const pl = {
   "licenses.deviceSeatsRestoreHint":
     "Przywrócenie usuwa tylko unieważnienie. Jeśli termin już minął, przedłuż miejsce lub ustaw nowy termin, aby znów było aktywne.",
   "licenses.deviceSeatsGone": "To miejsce urządzenia nie istnieje już na tej licencji.",
+  "licenses.deletePermanently": "Usuń trwale i zwolnij klucz",
+  "licenses.deletePermanentlyTitle": "Usunąć trwale tę licencję?",
+  "licenses.deletePermanentlyDesc":
+    "Spowoduje to usunięcie licencji oraz powiązanych aktywacji i miejsc urządzeń. Klucz będzie można utworzyć ponownie, ale licencji nie da się przywrócić.",
+  "licenses.deleteIrreversible": "Tej operacji nie można cofnąć.",
+  "licenses.deleteOfflineTokenWarning":
+    "Już wydane tokeny offline mogą pozostać ważne do pierwotnego terminu wygaśnięcia (exp); usunięcie rekordu serwera nie unieważnia ich natychmiast.",
+  "licenses.deleteReason": "Powód czyszczenia (opcjonalnie)",
+  "licenses.deleteReasonPlaceholder": "Np. licencja testowa, nieużywana partia lub kanał sprzedaży",
+  "licenses.deleteConfirmLabel": "Wpisz DELETE, aby potwierdzić",
+  "licenses.deleteConfirm": "Usuń trwale",
+  "licenses.deleteSuccess": "Licencja {key} została usunięta; klucz można teraz użyć ponownie.",
+  "licenses.deleteUnavailable": "Nie można usunąć: {reason}",
+  "licenses.deviceSeatsConsumed": "Zajęte miejsca urządzeń",
+  "licenses.activationCount": "Aktywacje",
+  "licenses.cleanupReason.still_active": "nadal aktywna lub w okresie karencji",
+  "licenses.cleanupReason.suspended": "zawieszona i możliwa do przywrócenia",
+  "licenses.cleanupReason.payment_record": "ma rekord płatności",
+  "licenses.cleanupReason.subscription_record": "ma rekord subskrypcji",
+  "licenses.cleanupReason.invalid_status": "status nie pozwala na usunięcie",
+  "licenses.cleanupReason.not_found": "licencja już nie istnieje",
+  "licenses.cleanupReason.out_of_scope": "poza bieżącym zakresem czyszczenia",
+  "licenses.cleanupError.stillActive": "Ta licencja jest nadal aktywna lub w okresie karencji.",
+  "licenses.cleanupError.suspended": "Zawieszonych licencji można przywrócić, więc nie można ich usunąć.",
+  "licenses.cleanupError.paymentRecord": "Licencje z rekordami płatności są chronione przed czyszczeniem.",
+  "licenses.cleanupError.subscriptionRecord": "Licencje z rekordami subskrypcji są chronione przed czyszczeniem.",
+  "licenses.cleanupError.notDeletable": "Ta licencja nie spełnia zasad trwałego usuwania.",
+  "licenses.cleanupError.notFound": "Ta licencja już nie istnieje. Odśwież listę.",
+  "licenses.cleanupError.scopeChanged": "Zakres czyszczenia się zmienił. Odśwież podgląd przed ponowną próbą.",
+  "licenses.cleanupError.selectionInvalid":
+    "Wybrane czyszczenie jest nieprawidłowe. Odśwież podgląd i wybierz ponownie.",
+  "licenses.cleanupError.limitExceeded": "Wybrano zbyt wiele licencji. Zawęź filtry lub czyść w mniejszych partiach.",
 
   // API Keys
   "apiKeys.title": "Klucze API",

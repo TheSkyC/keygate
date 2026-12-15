@@ -80,6 +80,8 @@ import {
   type UsageCounter,
 } from "@/lib/api"
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
+import { cleanupReasonLabel } from "./license-cleanup-utils"
+import { DeleteLicenseDialog, type LicenseDeleteTarget } from "./license-delete-dialog"
 
 type LicenseKeyMode = "random" | "exact" | "template"
 type DeviceSeatFilter = DeviceSeatStatus | "all"
@@ -273,6 +275,7 @@ export default function LicensesPage() {
 
   const products = productsData?.products || []
   const { items: licenses, total, totalPages } = pg.from(data, data?.licenses)
+  const [deleteTarget, setDeleteTarget] = useState<LicenseDeleteTarget | null>(null)
 
   // Set as the form is submitted, before the mutation is pending, so a
   // double click issues one license, not two.
@@ -411,7 +414,7 @@ export default function LicensesPage() {
                     <DataTableSortHead sort={srt} column="created_at" firstOrder="desc">
                       {t("common.created")}
                     </DataTableSortHead>
-                    <DataTableHead className="w-16 text-right">{t("common.actions")}</DataTableHead>
+                    <DataTableHead className="w-24 text-right">{t("common.actions")}</DataTableHead>
                   </DataTableRow>
                 </DataTableHeader>
                 <DataTableBody>
@@ -469,15 +472,36 @@ export default function LicensesPage() {
                         {formatDate(lic.created_at)}
                       </DataTableCell>
                       <DataTableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title={t("licenses.detail")}
-                          aria-label={t("licenses.detail")}
-                          onClick={() => setViewing(lic.id)}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          {data?.license_cleanup?.[lic.id]?.deletable && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-destructive hover:text-destructive"
+                              title={t("licenses.deletePermanently")}
+                              aria-label={t("licenses.deletePermanently")}
+                              onClick={() =>
+                                setDeleteTarget({
+                                  ...lic,
+                                  license_key_hint: data.license_key_hints?.[lic.id],
+                                  license_key_prefix: data.license_key_prefixes?.[lic.id],
+                                  cleanup: data.license_cleanup[lic.id],
+                                })
+                              }
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title={t("licenses.detail")}
+                            aria-label={t("licenses.detail")}
+                            onClick={() => setViewing(lic.id)}
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                        </div>
                       </DataTableCell>
                     </DataTableRow>
                   ))}
@@ -516,6 +540,14 @@ export default function LicensesPage() {
 
       {/* Detail */}
       {viewing && <LicenseDetail key={viewing} id={viewing} onClose={() => setViewing(null)} />}
+
+      {deleteTarget && (
+        <DeleteLicenseDialog
+          license={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => setDeleteTarget(null)}
+        />
+      )}
 
       {batchResult && <BatchResultDialog result={batchResult} onClose={() => setBatchResult(null)} />}
     </div>
@@ -963,6 +995,7 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
   })
   const [copied, setCopied] = useState(false)
   const [changingPlan, setChangingPlan] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   // null = not editing; "" = editing with empty value (perpetual)
   const [editingValidUntil, setEditingValidUntil] = useState<string | null>(null)
 
@@ -1549,6 +1582,28 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                   >
                     {t("licenses.changePlan")}
                   </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={!lic.cleanup.deletable}
+                    title={
+                      lic.cleanup.deletable
+                        ? t("licenses.deletePermanently")
+                        : t("licenses.deleteUnavailable", {
+                            reason: cleanupReasonLabel(lic.cleanup.reason, t),
+                          })
+                    }
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-1" /> {t("licenses.deletePermanently")}
+                  </Button>
+                  {!lic.cleanup.deletable && (
+                    <p className="w-full text-xs text-muted-foreground">
+                      {t("licenses.deleteUnavailable", {
+                        reason: cleanupReasonLabel(lic.cleanup.reason, t),
+                      })}
+                    </p>
+                  )}
                 </div>
 
                 {/* Activations — hidden for SaaS products (which don't
@@ -1744,6 +1799,16 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             </div>
           </AlertDialogContent>
         </AlertDialog>
+        {confirmDelete && lic && (
+          <DeleteLicenseDialog
+            license={lic}
+            onClose={() => setConfirmDelete(false)}
+            onDeleted={() => {
+              setConfirmDelete(false)
+              onClose()
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
