@@ -42,6 +42,20 @@ func (s *LicenseService) activateDeviceSeat(ctx context.Context, lic *model.Lice
 		case errors.Is(err, store.ErrDeviceSeatExpired):
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
 			return nil, apperr.New(403, "DEVICE_SEAT_EXPIRED", "this device seat has expired")
+		case errors.Is(err, store.ErrDeviceSeatIPLimit):
+			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
+			recordLicenseIPDecision(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+				LicenseID: lic.ID, Action: model.IPActionActivate,
+				DeviceRef: model.DeviceSeatReference(in.Identifier),
+				IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: true,
+			}, model.IPOutcomeBlocked, "DEVICE_SEAT_IP_LIMIT")
+			return nil, apperr.Conflict("DEVICE_SEAT_IP_LIMIT",
+				"this IP address already holds a device seat on this license")
+		case errors.Is(err, store.ErrDeviceSeatIPUnavailable):
+			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
+			s.logger.Warn("device seat IP policy could not determine client address",
+				"license_id", lic.ID)
+			return nil, apperr.New(403, "IP_UNAVAILABLE", "client IP address is unavailable")
 		case errors.Is(err, store.ErrDeviceSeatInvalidTerm):
 			middleware.LicenseActivations.WithLabelValues(lic.ProductID, "failed").Inc()
 			return nil, apperr.Conflict("DEVICE_SEAT_NOT_CONFIGURED",

@@ -36,6 +36,12 @@ var (
 	// ErrDeviceSeatInvalidExtension means an admin asked for a non-positive
 	// or otherwise unsafe extension.
 	ErrDeviceSeatInvalidExtension = errors.New("invalid device seat extension")
+	// ErrDeviceSeatIPLimit means this license already has a live seat
+	// claimed from the same client IP.
+	ErrDeviceSeatIPLimit = errors.New("device seat IP limit reached")
+	// ErrDeviceSeatIPUnavailable means the seat IP policy is enabled but
+	// the request carried no valid client IP to compare.
+	ErrDeviceSeatIPUnavailable = errors.New("device seat client IP unavailable")
 )
 
 // MaxDeviceSeatExtensionMinutes bounds one admin extension to ten years.
@@ -133,12 +139,14 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 	}
 
 	var licRow struct {
-		ActivationTermScope   string     `bun:"activation_term_scope"`
-		ActivationTermMinutes int        `bun:"activation_term_minutes"`
-		ValidUntil            *time.Time `bun:"valid_until"`
+		ActivationTermScope      string     `bun:"activation_term_scope"`
+		ActivationTermMinutes    int        `bun:"activation_term_minutes"`
+		ValidUntil               *time.Time `bun:"valid_until"`
+		DeviceSeatIPLimitEnabled bool       `bun:"device_seat_ip_limit_enabled"`
 	}
 	if err := tx.NewRaw(`
-		SELECT activation_term_scope, activation_term_minutes, valid_until
+		SELECT activation_term_scope, activation_term_minutes, valid_until,
+		       device_seat_ip_limit_enabled
 		FROM licenses WHERE id = ?`, act.LicenseID).Scan(ctx, &licRow); err != nil {
 		return nil, err
 	}
@@ -306,6 +314,30 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 	}
 	if count >= maxActivations {
 		return nil, ErrActivationLimitReached
+	}
+
+	// The license row lock above serialises this check with every other
+	// new-seat claim on the same license. Existing seats (including the
+	// repeat-activation path above) deliberately do not pass through it:
+	// the switch only constrains who may claim a new seat.
+	if licRow.DeviceSeatIPLimitEnabled {
+		ip, ok := ippolicy.Normalize(act.IPAddress)
+		if !ok {
+			return nil, ErrDeviceSeatIPUnavailable
+		}
+		var conflict bool
+		if err := tx.NewRaw(`
+			SELECT EXISTS (
+				SELECT 1 FROM device_seats
+				 WHERE license_id = ?
+				   AND revoked_at IS NULL
+				   AND claim_ip = ?
+			)`, act.LicenseID, ip).Scan(ctx, &conflict); err != nil {
+			return nil, err
+		}
+		if conflict {
+			return nil, ErrDeviceSeatIPLimit
+		}
 	}
 
 	var maxSeatNo int
@@ -638,6 +670,12 @@ func (s *Store) RestoreDeviceSeat(ctx context.Context, licenseID, seatID string)
 func (s *Store) mutateDeviceSeatRevocation(ctx context.Context, licenseID, seatID string, revoke bool) (*DeviceSeatChange, error) {
 	var out *DeviceSeatChange
 	err := RunInTx(ctx, s.DB, func(ctx context.Context, tx bun.Tx) error {
+		// Restore decides whether this seat's claim IP is free. Use the
+		// same license lock as new-seat claims so the check and update
+		// cannot race a concurrent claim.
+		if err := lockLicenseRowIn(ctx, tx, licenseID); err != nil {
+			return err
+		}
 		now, licenseValidUntil, err := deviceSeatClockIn(ctx, tx, licenseID)
 		if err != nil {
 			return err
@@ -666,6 +704,30 @@ func (s *Store) mutateDeviceSeatRevocation(ctx context.Context, licenseID, seatI
 				 WHERE id = ? AND license_id = ?
 				RETURNING *`, now, now, seatID, licenseID).Scan(ctx, &after)
 		} else {
+			var ipLimitEnabled bool
+			if err := tx.NewRaw(`
+				SELECT device_seat_ip_limit_enabled FROM licenses WHERE id = ?`,
+				licenseID).Scan(ctx, &ipLimitEnabled); err != nil {
+				return err
+			}
+			if ipLimitEnabled {
+				if claimIP, ok := ippolicy.Normalize(seat.ClaimIP); ok {
+					var conflict bool
+					if err := tx.NewRaw(`
+						SELECT EXISTS (
+							SELECT 1 FROM device_seats
+							 WHERE license_id = ?
+							   AND id <> ?
+							   AND revoked_at IS NULL
+							   AND claim_ip = ?
+						)`, licenseID, seatID, claimIP).Scan(ctx, &conflict); err != nil {
+						return err
+					}
+					if conflict {
+						return ErrDeviceSeatIPLimit
+					}
+				}
+			}
 			err = tx.NewRaw(`
 				UPDATE device_seats
 				   SET revoked_at = NULL, updated_at = ?

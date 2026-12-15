@@ -357,6 +357,9 @@ func writeDeviceSeatAdminError(c *gin.Context, err error) {
 		response.Err(c, http.StatusNotFound, "DEVICE_SEAT_NOT_FOUND", "device seat not found on this license")
 	case errors.Is(err, store.ErrDeviceSeatInvalidExtension):
 		response.BadRequest(c, "minutes must be between 1 and 5256000")
+	case errors.Is(err, store.ErrDeviceSeatIPLimit):
+		response.Conflict(c, "DEVICE_SEAT_IP_LIMIT",
+			"another active device seat on this license already claims this IP", nil)
 	default:
 		response.Internal(c, err)
 	}
