@@ -125,9 +125,11 @@ silently**. Do not write one sorting helper and point it at every list.
 
 ## License IP policy and audit
 
-IP policy and IP history are administrator-only features. They are not
-exposed through the customer portal, and their contents never appear in
-public SDK responses.
+IP policy, IP activity, and the new per-activation recent-IP fields are
+administrator-only features. They are not exposed through the customer
+portal, and their contents never appear in public SDK responses. The
+pre-existing activation `ip_address` field remains in portal payloads
+for compatibility.
 
 ### IP allowlist
 
@@ -183,7 +185,9 @@ public SDK responses.
   `ip_allowlist_removed` entries.
 - IP event rows do not contain a full license key, signing token, full
   device fingerprint, or allowlist contents. IP history is not sent in
-  webhooks by default.
+  webhooks by default. Customer portal payloads omit `last_ip` and
+  `last_seen_at`; the legacy activation `ip_address` field stays for
+  compatibility.
 
 | Code | Status | Meaning |
 |---|---|---|

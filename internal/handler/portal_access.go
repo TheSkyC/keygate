@@ -87,6 +87,7 @@ func trimForOwner(lic *model.License) {
 	for _, seat := range lic.Seats {
 		seat.UserID = ""
 	}
+	trimActivationIPHistory(lic)
 }
 
 // trimForMember leaves out of a member's copy of the licence what is the
@@ -110,6 +111,21 @@ func trimForMember(lic *model.License) {
 	lic.MarketingConsentAt = nil
 	for _, seat := range lic.Seats {
 		seat.UserID = ""
+	}
+	trimActivationIPHistory(lic)
+}
+
+// trimActivationIPHistory removes the administrator-only recent-IP
+// history from portal activation rows. The legacy activation
+// ip_address stays: it predates the IP audit feature and remains part
+// of the portal's existing payload.
+func trimActivationIPHistory(lic *model.License) {
+	for _, act := range lic.Activations {
+		if act == nil {
+			continue
+		}
+		act.LastIP = ""
+		act.LastSeenAt = nil
 	}
 }
 

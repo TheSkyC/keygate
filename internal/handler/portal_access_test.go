@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -215,6 +216,58 @@ func TestPortalLicenseView(t *testing.T) {
 	if err != nil || ok || key != "" {
 		t.Fatalf("view for a member removed since the list = %q, %v, %v; want nothing", key, ok, err)
 	}
+}
+
+// The portal licence list keeps the legacy activation ip_address but
+// never carries the administrator-only recent-IP audit fields.
+func TestPortalLicenseViewHidesIPAuditHistory(t *testing.T) {
+	p := newPortalTeam(t)
+	ctx, s, lic := p.f.ctx, p.f.s, p.f.licA
+	seenAt := time.Now()
+	seed := func(l *model.License) {
+		t.Helper()
+		for _, act := range l.Activations {
+			act.IPAddress = "198.51.100.7"
+			act.LastIP = "203.0.113.9"
+			act.LastSeenAt = &seenAt
+		}
+	}
+	check := func(name string, l *model.License, wantActivations int) {
+		t.Helper()
+		if len(l.Activations) != wantActivations {
+			t.Fatalf("%s view has %d activations, want %d", name, len(l.Activations), wantActivations)
+		}
+		for _, act := range l.Activations {
+			if act.LastIP != "" || act.LastSeenAt != nil {
+				t.Fatalf("%s view keeps IP audit history: last_ip=%q last_seen_at=%v", name, act.LastIP, act.LastSeenAt)
+			}
+		}
+		raw, err := json.Marshal(l)
+		if err != nil {
+			t.Fatalf("%s view marshal: %v", name, err)
+		}
+		text := string(raw)
+		if strings.Contains(text, `"last_ip"`) || strings.Contains(text, `"last_seen_at"`) {
+			t.Fatalf("%s view JSON leaks IP audit history: %s", name, text)
+		}
+		if !strings.Contains(text, `"ip_address":"198.51.100.7"`) {
+			t.Fatalf("%s view JSON lost the legacy activation ip_address: %s", name, text)
+		}
+	}
+
+	l := p.listed(t, lic.Email)
+	seed(l)
+	if _, ok, err := PortalLicenseView(ctx, s, l, lic.Email); err != nil || !ok {
+		t.Fatalf("owner view: ok=%v err=%v", ok, err)
+	}
+	check("owner", l, 2)
+
+	l = p.listed(t, p.alice.Email)
+	seed(l)
+	if _, ok, err := PortalLicenseView(ctx, s, l, p.alice.Email); err != nil || !ok {
+		t.Fatalf("member view: ok=%v err=%v", ok, err)
+	}
+	check("member", l, 1)
 }
 
 // The portal guards: licence operations for the owner and accepted

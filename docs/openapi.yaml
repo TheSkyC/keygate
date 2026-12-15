@@ -2169,6 +2169,9 @@ paths:
         `external_customer_id`, `external_workspace_id`, `signup_source`
         or `signup_plan_id`, and no `user_id` on its seats; a member's
         copy also leaves out the subscription and the owner's details.
+        Activation rows also omit the admin-only `last_ip` and
+        `last_seen_at` fields; the legacy `ip_address` field remains for
+        compatibility.
       security:
         - CookieAuth: []
       responses:
@@ -8551,8 +8554,13 @@ components:
         identifier_type: { type: string, enum: [device, user] }
         label: { type: string }
         ip_address: { type: string, description: First successful activation IP; kept for compatibility }
-        last_ip: { type: string, description: Most recent effective client IP used for this activation }
-        last_seen_at: { type: string, format: date-time, description: Most recent successful use of this activation }
+        last_ip:
+          type: string
+          description: Most recent effective client IP used for this activation; admin-only and omitted from portal payloads
+        last_seen_at:
+          type: string
+          format: date-time
+          description: Most recent successful use of this activation; admin-only and omitted from portal payloads
         last_verified: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         seat_id:
