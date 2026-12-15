@@ -976,7 +976,7 @@ func auditOfProduct(q *bun.SelectQuery, productID string) *bun.SelectQuery {
         )))`, productID, productID, productID, productID, productID, productID, productID, productID)
 }
 
-func (s *Store) ListAuditLogs(ctx context.Context, entity, entityID, productID string, offset, limit int) ([]*model.AuditLog, int, error) {
+func (s *Store) ListAuditLogs(ctx context.Context, entity, entityID, productID, ip string, offset, limit int) ([]*model.AuditLog, int, error) {
 	q := s.DB.NewSelect().Model((*model.AuditLog)(nil)).OrderExpr("created_at DESC, id DESC")
 	if entity != "" {
 		q = q.Where("entity = ?", entity)
@@ -986,6 +986,9 @@ func (s *Store) ListAuditLogs(ctx context.Context, entity, entityID, productID s
 	}
 	if productID != "" {
 		q = auditOfProduct(q, productID)
+	}
+	if ip != "" {
+		q = q.Where("ip_address = ?", ip)
 	}
 	total, err := q.Count(ctx)
 	if err != nil {

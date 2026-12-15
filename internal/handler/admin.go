@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/uptrace/bun"
 
+	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/service"
@@ -3905,9 +3906,18 @@ func (h *AdminHandler) DeleteActivation(c *gin.Context) {
 // ─── Audit Logs ───
 
 func (h *AdminHandler) ListAuditLogs(c *gin.Context) {
+	ip := strings.TrimSpace(c.Query("ip"))
+	if ip != "" {
+		normalized, ok := ippolicy.Normalize(ip)
+		if !ok {
+			response.Err(c, http.StatusBadRequest, "INVALID_IP", "ip must be a valid IPv4 or IPv6 address")
+			return
+		}
+		ip = normalized
+	}
 	page := listPage(c)
 	logs, total, err := h.Store.ListAuditLogs(c,
-		c.Query("entity"), c.Query("entity_id"), c.Query("product_id"),
+		c.Query("entity"), c.Query("entity_id"), c.Query("product_id"), ip,
 		page.Offset, page.Limit)
 	if err != nil {
 		response.Internal(c, err)
