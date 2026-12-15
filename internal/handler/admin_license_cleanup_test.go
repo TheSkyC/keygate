@@ -495,6 +495,12 @@ func TestDeleteLicense(t *testing.T) {
 
 	lic, key := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "删除测试", &past)
 	deviceID := addCleanupDevice(t, f, lic, 1)
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("activation_term_scope = ?", model.ActivationTermScopeDevice).
+		Where("id = ?", lic.ID).
+		Exec(f.ctx); err != nil {
+		t.Fatalf("make deleted license device-scoped: %v", err)
+	}
 
 	code, out := f.call(h.DeleteLicense, http.MethodDelete, "/admin/licenses/"+lic.ID,
 		`{"reason":"测试清理","confirm_key":"ignored"}`, nil, gin.Param{Key: "id", Value: lic.ID})
@@ -548,17 +554,30 @@ func TestDeleteLicense(t *testing.T) {
 
 	// The deleted key is free to be issued again as a new license.
 	reissued := &model.License{
-		ProductID:  f.prodA.ID,
-		PlanID:     plan.ID,
-		Email:      "reissued-" + f.suffix + "@example.com",
-		LicenseKey: key,
-		Status:     model.StatusActive,
+		ProductID:             f.prodA.ID,
+		PlanID:                plan.ID,
+		Email:                 "reissued-" + f.suffix + "@example.com",
+		LicenseKey:            key,
+		Status:                model.StatusActive,
+		ActivationTermMinutes: 24 * 60,
+		ActivationTermScope:   model.ActivationTermScopeDevice,
 	}
 	if err := f.s.CreateLicense(f.ctx, reissued); err != nil {
 		t.Fatalf("reissue deleted key: %v", err)
 	}
 	if reissued.ID == lic.ID {
 		t.Fatalf("reissued license reused id %s", reissued.ID)
+	}
+	reissuedSeats, err := f.s.CountDeviceSeats(f.ctx, reissued.ID)
+	if err != nil {
+		t.Fatalf("count reissued device seats: %v", err)
+	}
+	reissuedActivations, err := f.s.CountActivations(f.ctx, reissued.ID)
+	if err != nil {
+		t.Fatalf("count reissued activations: %v", err)
+	}
+	if reissuedSeats != 0 || reissuedActivations != 0 {
+		t.Fatalf("reissued license inherited usage: seats=%d activations=%d", reissuedSeats, reissuedActivations)
 	}
 }
 
