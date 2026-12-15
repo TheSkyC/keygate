@@ -3383,6 +3383,12 @@ paths:
         characters of its key, and `license_key_prefixes` to the key's
         prefix (left out for a key imported from another system).
         `GET /admin/licenses/{id}/key` reveals one key.
+
+        `license_cleanup` maps each license id to the server's assessment of
+        whether it can be permanently deleted with
+        `DELETE /admin/licenses/{id}`. The assessment is a display snapshot;
+        deletion and bulk cleanup always re-evaluate eligibility inside their
+        transaction.
       x-required-scopes: [admin, "licenses:write"]
       security:
         - BearerAuth: []
@@ -3439,6 +3445,11 @@ paths:
                             type: object
                             additionalProperties: { type: string }
                             description: License id to the prefix its key was issued with, which stays when the product's prefix changes later
+                          license_cleanup:
+                            type: object
+                            additionalProperties:
+                              $ref: "#/components/schemas/LicenseCleanupAssessment"
+                            description: License id to the server-assessed permanent-delete eligibility
         "400":
           description: "`INVALID_SORT` or `INVALID_ORDER`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -3677,6 +3688,9 @@ paths:
                       batch_id: { type: string }
                       requested_count: { type: integer }
                       created_count: { type: integer }
+                      missing_count:
+                        type: integer
+                        description: On an idempotent replay, licenses from the original batch that were permanently deleted meanwhile; replay never recreates those keys
                       licenses:
                         type: array
                         items:
@@ -3707,6 +3721,121 @@ paths:
           $ref: "#/components/responses/IdempotencyConflict"
         "413":
           description: "`BODY_TOO_LARGE`: request exceeds 256 KiB"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/cleanup/preview:
+    post:
+      tags: [Admin Licenses]
+      summary: Preview a bulk cleanup of ended licenses
+      description: |
+        Requires the `admin` or `licenses:write` scope. A key bound to a
+        product can preview only that product (`403
+        PRODUCT_SCOPE_MISMATCH`). `product_id` is required; cleanup never
+        crosses products.
+
+        This endpoint is read-only. It applies the shared server-side cleanup
+        eligibility rules and returns one page of matching rows plus counters
+        computed across the entire filter, not only the returned page.
+        `types` defaults to `[revoked, expired]`; `canceled` and
+        `stale_expired` must be requested explicitly.
+
+        `selection_token` commits to the complete eligible set for the filter.
+        Pass it to `POST /admin/licenses/cleanup` with the same filter. Any
+        change to that set makes the token stale and rejects the cleanup
+        without deleting anything.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LicenseCleanupFilter"
+      responses:
+        "200":
+          description: The cleanup preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    $ref: "#/components/schemas/LicenseCleanupPreview"
+        "400":
+          description: "`BAD_REQUEST`: invalid JSON, missing `product_id`, unsupported filter values, or an invalid range"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /admin/licenses/cleanup:
+    post:
+      tags: [Admin Licenses]
+      summary: Permanently delete a batch of ended licenses
+      description: |
+        Requires the `admin` or `licenses:write` scope. A key bound to a
+        product can clean up only that product. `product_id` is required and
+        is part of the request; `limit` and `offset` are ignored here.
+
+        The filter must match the previewed filter, and `selection_token` must
+        still match the complete eligible set. A mismatch answers `409
+        LICENSE_CLEANUP_SCOPE_CHANGED` and deletes nothing.
+
+        With `selection_mode: selected`, `license_ids` must be a non-empty,
+        duplicate-free list and `confirm_count` must equal its length. IDs
+        that are now protected, not found, or outside the filter are returned
+        in `skipped_items`; the remaining IDs are deleted.
+
+        With `selection_mode: all`, `license_ids` must be empty and
+        `confirm_count` must equal the server-computed eligible count.
+
+        One request may delete at most 500 licenses. Each deleted license gets
+        its own `license.deleted` audit snapshot and the operation writes one
+        `license_cleanup.cleanup_completed` summary audit. Audit records use
+        masked keys and never include plaintext keys, tokens, or device
+        fingerprints. The deletion and auditing are committed in one
+        transaction.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LicenseCleanupBulkRequest"
+      responses:
+        "200":
+          description: The cleanup result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    $ref: "#/components/schemas/LicenseCleanupBulkResult"
+        "400":
+          description: "`BAD_REQUEST` or `LICENSE_CLEANUP_SELECTION_INVALID`: invalid body, filter, selection mode, IDs, token, or confirmation count"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          description: "`LICENSE_CLEANUP_SCOPE_CHANGED`: the eligible set changed after the preview; refresh the preview and retry"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`LICENSE_CLEANUP_LIMIT_EXCEEDED`: the requested cleanup exceeds the 500-license cap"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
           $ref: "#/components/responses/RateLimited"
@@ -3816,12 +3945,88 @@ paths:
                           key_unusable_reason:
                             type: string
                             description: The error code activation would give (such as `LICENSE_SUSPENDED`), when `key_usable` is false
+                          cleanup:
+                            $ref: "#/components/schemas/LicenseCleanupAssessment"
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
         "403":
           $ref: "#/components/responses/AdminForbidden"
         "404":
           $ref: "#/components/responses/AdminLicenseNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+    delete:
+      tags: [Admin Licenses]
+      summary: Permanently delete an ended license and release its key
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only for
+        its product's licenses. Permanently deletes an ended, server-assessed
+        deletable license and its cascading activations, device seats and
+        sessions, releasing the key for future use.
+
+        The server re-evaluates eligibility inside the deletion transaction;
+        clients must not infer it from status alone. Active, in-grace-period,
+        suspended, payment-linked, and subscription-linked licenses are
+        refused. Deleting does not revoke already-issued offline tokens: they
+        remain valid until their own `exp`.
+
+        Recreating the same key later creates a new license with a new id,
+        empty seat usage, and fresh activation timing. Deletion writes a
+        `license.deleted` audit snapshot with a masked key and no plaintext
+        key, token, or device fingerprint.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: Optional operator reason stored in the audit snapshot
+                confirm_key:
+                  type: string
+                  description: Optional client confirmation hint; not used to determine eligibility
+      responses:
+        "200":
+          description: The deleted license summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    $ref: "#/components/schemas/LicenseDeletionResult"
+        "400":
+          description: "`BAD_REQUEST`: invalid JSON or `reason` longer than 500 characters"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          description: |
+            - `INSUFFICIENT_SCOPE`, `PRODUCT_SCOPE_MISMATCH`, or `FORBIDDEN`
+              (as `AdminForbidden`)
+            - `LICENSE_SUSPENDED` (`details.reason: suspended`): a suspended
+              license is recoverable and cannot be permanently deleted
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: |
+            - `LICENSE_STILL_ACTIVE`: still valid or inside the plan's grace period
+            - `LICENSE_HAS_PAYMENT_RECORD`: linked to a payment channel
+            - `LICENSE_HAS_SUBSCRIPTION_RECORD`: has a subscription record
+            - `LICENSE_NOT_DELETABLE`: not deletable for another server-assessed reason
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -7686,6 +7891,201 @@ components:
       type: string
       enum: [active, trialing, past_due, canceled, expired, suspended, revoked]
 
+    LicenseCleanupProtectionReason:
+      type: string
+      enum: [still_active, suspended, payment_record, subscription_record, invalid_status]
+
+    LicenseCleanupSkipReason:
+      type: string
+      enum: [still_active, suspended, payment_record, subscription_record, invalid_status, not_found, out_of_scope]
+
+    LicenseCleanupType:
+      type: string
+      enum: [revoked, expired, canceled, stale_expired]
+      description: |
+        Derived cleanup class. `stale_expired` means an `active`, `trialing`
+        or `past_due` row whose `valid_until` plus the plan grace period has
+        already passed even though its stored status has not been swept to
+        `expired` yet.
+
+    LicenseCleanupAssessment:
+      type: object
+      description: Server-computed permanent-delete eligibility.
+      properties:
+        deletable: { type: boolean }
+        reason:
+          $ref: "#/components/schemas/LicenseCleanupProtectionReason"
+
+    LicenseCleanupFilter:
+      type: object
+      required: [product_id]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: Required; cleanup is always scoped to one product
+        plan_id: { type: string, format: uuid }
+        batch_id: { type: string }
+        notes:
+          type: string
+          description: Case-insensitive substring match over the license notes, for example a sales channel
+        created_from: { type: string, format: date-time }
+        created_to: { type: string, format: date-time }
+        invalidated_from:
+          type: string
+          format: date-time
+          description: Lower bound on the effective invalidation time
+        invalidated_to:
+          type: string
+          format: date-time
+          description: Upper bound on the effective invalidation time
+        types:
+          type: array
+          items: { $ref: "#/components/schemas/LicenseCleanupType" }
+          description: Cleanup classes to include; omitted or empty defaults to `[revoked, expired]`
+        activation_state:
+          type: string
+          enum: [activated, unactivated]
+          description: "`activated` means at least one activation or device seat exists"
+        min_device_seats: { type: integer, minimum: 0 }
+        max_device_seats: { type: integer, minimum: 0 }
+        limit:
+          type: integer
+          minimum: 0
+          maximum: 200
+          default: 50
+          description: Preview page size; ignored by the cleanup execution endpoint
+        offset:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Preview page offset; ignored by the cleanup execution endpoint
+
+    LicenseCleanupPreviewItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        plan_id: { type: string, format: uuid }
+        plan_name: { type: string }
+        batch_id: { type: string }
+        email: { type: string }
+        status: { $ref: "#/components/schemas/LicenseStatus" }
+        cleanup_type: { $ref: "#/components/schemas/LicenseCleanupType" }
+        valid_until: { type: string, format: date-time }
+        invalidated_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        notes: { type: string }
+        activation_count: { type: integer }
+        device_seat_count: { type: integer }
+        active_session_count: { type: integer }
+        deletable: { type: boolean }
+        reason: { $ref: "#/components/schemas/LicenseCleanupProtectionReason" }
+        license_key_prefix: { type: string }
+        license_key_hint: { type: string }
+        license_key_masked:
+          type: string
+          description: A UTF-8-safe masked form such as `F••E`; never the complete key
+
+    LicenseCleanupPreview:
+      type: object
+      description: Counters and the selection token cover the whole filter; `items` is one page.
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LicenseCleanupPreviewItem" }
+        total: { type: integer }
+        eligible: { type: integer }
+        protected: { type: integer }
+        released_device_seats:
+          type: integer
+          description: Device seats that would be released by deleting every eligible license in the filter
+        by_status:
+          type: object
+          additionalProperties: { type: integer }
+          description: Matching rows by stored license status
+        by_type:
+          type: object
+          additionalProperties: { type: integer }
+          description: Matching rows by derived cleanup type
+        by_reason:
+          type: object
+          additionalProperties: { type: integer }
+          description: Protected rows by protection reason
+        selection_token:
+          type: string
+          description: Token committing to the complete eligible set; empty when nothing is eligible
+        limit: { type: integer }
+        offset: { type: integer }
+
+    LicenseCleanupBulkRequest:
+      allOf:
+        - $ref: "#/components/schemas/LicenseCleanupFilter"
+        - type: object
+          required: [selection_mode, selection_token, confirm_count]
+          properties:
+            selection_mode:
+              type: string
+              enum: [selected, all]
+              description: Delete explicit `license_ids`, or every eligible license under the filter
+            license_ids:
+              type: array
+              items: { type: string, format: uuid }
+              description: Required and non-empty for `selected`; omitted or empty for `all`
+            selection_token:
+              type: string
+              minLength: 1
+              description: The token from the most recent matching preview
+            confirm_count:
+              type: integer
+              minimum: 0
+              description: Operator-confirmed count; must match the selected IDs or the server-computed eligible count
+            reason:
+              type: string
+              maxLength: 500
+              description: Optional operator reason copied into each deletion audit snapshot
+
+    LicenseCleanupBulkSkippedItem:
+      type: object
+      properties:
+        license_id: { type: string, format: uuid }
+        reason: { $ref: "#/components/schemas/LicenseCleanupSkipReason" }
+
+    LicenseCleanupBulkResult:
+      type: object
+      properties:
+        batch_operation_id: { type: string }
+        requested_count: { type: integer }
+        deleted_count: { type: integer }
+        skipped_count: { type: integer }
+        released_device_seats: { type: integer }
+        deleted_license_ids:
+          type: array
+          items: { type: string, format: uuid }
+        skipped_items:
+          type: array
+          items: { $ref: "#/components/schemas/LicenseCleanupBulkSkippedItem" }
+        completed_at: { type: string, format: date-time }
+
+    LicenseDeletionResult:
+      type: object
+      properties:
+        license_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        plan_id: { type: string, format: uuid }
+        batch_id: { type: string }
+        email: { type: string }
+        status_before: { $ref: "#/components/schemas/LicenseStatus" }
+        valid_until: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        activation_count: { type: integer }
+        released_device_seats: { type: integer }
+        license_key_prefix: { type: string }
+        license_key_hint: { type: string }
+        license_key_masked: { type: string }
+        deleted_at: { type: string, format: date-time }
+
     License:
       type: object
       description: |
@@ -7757,6 +8157,9 @@ components:
         marketing_consent_at: { type: string, format: date-time }
         activation_count: { type: integer }
         active_session_count: { type: integer }
+        device_seat_count:
+          type: integer
+          description: How many device seats still occupy this license
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         product: { type: object, description: "The product, when embedded" }
