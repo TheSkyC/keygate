@@ -106,6 +106,10 @@ func TestCreateLicenseBatch(t *testing.T) {
 	if data(first)["batch_id"] != data(replay)["batch_id"] {
 		t.Fatalf("idempotent replay changed batch id: %v vs %v", data(first)["batch_id"], data(replay)["batch_id"])
 	}
+	idempotentBatchID, _ := data(first)["batch_id"].(string)
+	if idempotentBatchID == "" {
+		t.Fatalf("idempotent batch response has no batch_id: %v", data(first))
+	}
 	if got := len(data(replay)["licenses"].([]any)); got != 3 {
 		t.Fatalf("replayed batch returned %d licenses, want 3", got)
 	}
@@ -142,7 +146,7 @@ func TestCreateLicenseBatch(t *testing.T) {
 		t.Fatalf("partial batch replay returned %d licenses, want 2", got)
 	}
 	var storedAfterDelete int
-	if err := f.s.DB.NewSelect().Table("licenses").Where("batch_id = ?", batchID).ColumnExpr("count(*)").Scan(f.ctx, &storedAfterDelete); err != nil {
+	if err := f.s.DB.NewSelect().Table("licenses").Where("batch_id = ?", idempotentBatchID).ColumnExpr("count(*)").Scan(f.ctx, &storedAfterDelete); err != nil {
 		t.Fatalf("count batch licenses after delete: %v", err)
 	}
 	if storedAfterDelete != 2 {
