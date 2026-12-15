@@ -1632,6 +1632,9 @@ func (s *Store) ListLicenses(ctx context.Context, f LicenseListFilter) ([]*model
 	if err := s.fillFloatingCounts(ctx, out); err != nil {
 		return nil, 0, err
 	}
+	if err := s.fillDeviceSeatCounts(ctx, out); err != nil {
+		return nil, 0, err
+	}
 	if err := s.fillSubscriptionFlags(ctx, out); err != nil {
 		return nil, 0, err
 	}
@@ -1673,6 +1676,43 @@ func (s *Store) fillFloatingCounts(ctx context.Context, licenses []*model.Licens
 	}
 	for _, l := range licenses {
 		l.ActiveSessionCount = counts[l.ID]
+	}
+	return nil
+}
+
+// fillDeviceSeatCounts populates DeviceSeatCount for device-scoped licences
+// on one page. Other models have no device seats, so the query is skipped.
+func (s *Store) fillDeviceSeatCounts(ctx context.Context, licenses []*model.License) error {
+	ids := make([]string, 0, len(licenses))
+	for _, l := range licenses {
+		if l.UsesDeviceSeats() {
+			ids = append(ids, l.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var rows []struct {
+		LicenseID string `bun:"license_id"`
+		N         int    `bun:"n"`
+	}
+	err := s.DB.NewSelect().Model((*model.DeviceSeat)(nil)).
+		ColumnExpr("license_id").
+		ColumnExpr("count(*) AS n").
+		Where("license_id IN (?)", bun.List(ids)).
+		GroupExpr("license_id").
+		Scan(ctx, &rows)
+	if err != nil {
+		return err
+	}
+	counts := make(map[string]int, len(rows))
+	for _, r := range rows {
+		counts[r.LicenseID] = r.N
+	}
+	for _, l := range licenses {
+		if l.UsesDeviceSeats() {
+			l.DeviceSeatCount = counts[l.ID]
+		}
 	}
 	return nil
 }

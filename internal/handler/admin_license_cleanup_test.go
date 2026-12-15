@@ -220,6 +220,13 @@ func TestLicenseListAndDetailExposeCleanupEligibility(t *testing.T) {
 	plan := newCleanupPlan(t, f, 7)
 
 	clean, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("activation_term_scope = ?", model.ActivationTermScopeDevice).
+		Where("id = ?", clean.ID).
+		Exec(f.ctx); err != nil {
+		t.Fatalf("make cleanup license device-scoped: %v", err)
+	}
+	addCleanupDevice(t, f, clean, 1)
 	paid, _ := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "", nil)
 	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
 		Set("payment_provider = ?", "stripe").
@@ -260,6 +267,18 @@ func TestLicenseListAndDetailExposeCleanupEligibility(t *testing.T) {
 	assertAssessment("clean list item", assessments[clean.ID], true, "")
 	assertAssessment("paid list item", assessments[paid.ID], false, model.LicenseCleanupReasonPaymentRecord)
 	assertAssessment("subscribed list item", assessments[subscribed.ID], false, model.LicenseCleanupReasonSubscriptionRecord)
+	listItems, _ := data["licenses"].([]any)
+	var cleanRow map[string]any
+	for _, raw := range listItems {
+		row, _ := raw.(map[string]any)
+		if row["id"] == clean.ID {
+			cleanRow = row
+			break
+		}
+	}
+	if cleanRow == nil || cleanRow["activation_count"] != float64(1) || cleanRow["device_seat_count"] != float64(1) {
+		t.Fatalf("clean list row counts = %v, want activation_count=1 and device_seat_count=1", cleanRow)
+	}
 
 	for _, tc := range []struct {
 		name      string
@@ -277,6 +296,9 @@ func TestLicenseListAndDetailExposeCleanupEligibility(t *testing.T) {
 			t.Fatalf("detail of %s license = %d %v", tc.name, code, detail)
 		}
 		detailData := cleanupData(detail)
+		if tc.name == "clean" && (detailData["activation_count"] != float64(1) || detailData["device_seat_count"] != float64(1)) {
+			t.Fatalf("clean detail counts = %v, want activation_count=1 and device_seat_count=1", detailData)
+		}
 		if _, leaked := detailData["HasSubscription"]; leaked {
 			t.Fatalf("detail of %s license leaked HasSubscription: %v", tc.name, detailData)
 		}

@@ -515,6 +515,10 @@ type License struct {
 	// activate devices; which one means "how full is it" depends on
 	// the plan's license_model.
 	ActiveSessionCount int `bun:"active_session_count,scanonly" json:"active_session_count"`
+	// DeviceSeatCount is how many device seats still occupy this licence.
+	// It is filled only for device-scoped plans; other plans have no seats
+	// to release.
+	DeviceSeatCount int `bun:"device_seat_count,scanonly" json:"device_seat_count"`
 	// HasSubscription is filled by the store before the admin cleanup
 	// assessment is computed. It is not part of the license payload:
 	// subscription links are already represented by the public Stripe

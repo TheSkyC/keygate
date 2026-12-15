@@ -447,6 +447,9 @@ func (s *Store) FindLicenseByIDWithCounts(ctx context.Context, id string) (*mode
 		}
 		l.ActiveSessionCount = n
 	}
+	if err := s.fillDeviceSeatCounts(ctx, []*model.License{l}); err != nil {
+		return nil, err
+	}
 	if err := s.fillSubscriptionFlags(ctx, []*model.License{l}); err != nil {
 		return nil, err
 	}
