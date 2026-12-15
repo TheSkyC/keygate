@@ -192,6 +192,52 @@ func TestDeviceSeatRecordsClaimAndLastIP(t *testing.T) {
 	}
 }
 
+func TestInvalidClientIPIsNotStored(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	_, lic := deviceSeatFixture(t, s, ctx, 3)
+	seat, err := s.ActivateDeviceSeatForKey(ctx, &model.Activation{
+		LicenseID: lic.ID, Identifier: "invalid-ip-seat", IdentifierType: "device",
+		IPAddress: "not-an-ip",
+	}, 3, lic.LicenseKey, 0)
+	if err != nil {
+		t.Fatalf("activate seat with invalid IP: %v", err)
+	}
+	if seat.Seat.ClaimIP != "" || seat.Seat.LastIP != "" || seat.Seat.LastSeenAt != nil {
+		t.Fatalf("device seat stored invalid IP data: %+v", seat.Seat)
+	}
+	act, err := s.FindActivation(ctx, lic.ID, "invalid-ip-seat")
+	if err != nil {
+		t.Fatalf("find activation: %v", err)
+	}
+	if act.IPAddress != "" || act.LastIP != "" || act.LastSeenAt != nil {
+		t.Fatalf("activation stored invalid IP data: first=%q last=%q seen=%v",
+			act.IPAddress, act.LastIP, act.LastSeenAt)
+	}
+
+	_, legacy := deviceSeatFixture(t, s, ctx, 3)
+	legacyAct := &model.Activation{
+		LicenseID: legacy.ID, Identifier: "invalid-ip-legacy", IdentifierType: "device",
+		IPAddress: "still-not-an-ip",
+	}
+	if err := s.ActivateWithinLimit(ctx, legacyAct, 3); err != nil {
+		t.Fatalf("legacy activation with invalid IP: %v", err)
+	}
+	if legacyAct.IPAddress != "" {
+		t.Fatalf("activation argument kept invalid IP %q", legacyAct.IPAddress)
+	}
+	legacyAct, err = s.FindActivation(ctx, legacy.ID, "invalid-ip-legacy")
+	if err != nil {
+		t.Fatalf("find legacy activation: %v", err)
+	}
+	if legacyAct.IPAddress != "" || legacyAct.LastIP != "" || legacyAct.LastSeenAt != nil {
+		t.Fatalf("legacy activation stored invalid IP data: first=%q last=%q seen=%v",
+			legacyAct.IPAddress, legacyAct.LastIP, legacyAct.LastSeenAt)
+	}
+}
+
 func TestLicenseIPEventsSampleAndPrune(t *testing.T) {
 	s := setupTestDB(t)
 	defer s.Close()

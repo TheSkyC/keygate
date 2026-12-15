@@ -118,9 +118,7 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 	if act.ID == "" {
 		act.ID = newID()
 	}
-	if normalized, ok := ippolicy.Normalize(act.IPAddress); ok {
-		act.IPAddress = normalized
-	}
+	act.IPAddress, _ = ippolicy.Normalize(act.IPAddress)
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -361,7 +359,8 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 			expiry_source, expiry_note, revoked_at, last_verified_at,
 			created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now(), now() + make_interval(mins => ?),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? <> '' THEN now() ELSE NULL END,
+		        ?, now(), now() + make_interval(mins => ?),
 		        ?, '', NULL, NULL, now(), now())
 		RETURNING id, license_id, seat_no, device_identifier, identifier_type,
 		          device_label, claim_ip, last_ip, last_seen_at,
@@ -369,7 +368,7 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 		          expiry_source, expiry_note, revoked_at, last_verified_at,
 		          created_at, updated_at`,
 		seatID, act.LicenseID, maxSeatNo+1, act.Identifier, act.IdentifierType,
-		act.Label, act.IPAddress, act.IPAddress,
+		act.Label, act.IPAddress, act.IPAddress, act.IPAddress,
 		licRow.ActivationTermMinutes, licRow.ActivationTermMinutes,
 		model.DeviceSeatExpiryAutomatic,
 	).Scan(ctx, &seat); err != nil {

@@ -20,7 +20,7 @@ var (
 )
 
 // Normalize canonicalizes a single IP address. It accepts plain addresses
-// and host:port forms, strips an IPv6 zone, and unmaps IPv4-mapped IPv6
+// and host:port forms, rejects IPv6 zones, and unmaps IPv4-mapped IPv6
 // addresses (::ffff:192.0.2.1 becomes 192.0.2.1).
 func Normalize(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)

@@ -85,9 +85,7 @@ type ActivateResult struct {
 }
 
 func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*ActivateResult, error) {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return nil, lockedOut(retryAfter)
@@ -349,9 +347,7 @@ type VerifyResult struct {
 }
 
 func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyResult, error) {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return nil, lockedOut(retryAfter)
@@ -487,9 +483,7 @@ type DeactivateInput struct {
 }
 
 func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) error {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return lockedOut(retryAfter)

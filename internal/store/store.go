@@ -3134,9 +3134,7 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 	if act.ID == "" {
 		act.ID = newID()
 	}
-	if normalized, ok := ippolicy.Normalize(act.IPAddress); ok {
-		act.IPAddress = normalized
-	}
+	act.IPAddress, _ = ippolicy.Normalize(act.IPAddress)
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

@@ -38,9 +38,7 @@ type CheckOutResult struct {
 }
 
 func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (out *CheckOutResult, err error) {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	// Public SDK endpoint: collapse every "can't help you" condition
 	// (missing key, wrong product, non-activation product type,
 	// non-floating plan, suspended/revoked/expired) to one 404. Each
@@ -139,9 +137,7 @@ func (s *FloatingService) CheckIn(ctx context.Context, licenseKey, identifier, p
 // This endpoint remains exempt from the allowlist so a client can always
 // clean up a session.
 func (s *FloatingService) CheckInWithIP(ctx context.Context, licenseKey, identifier, productID, ip, peer string) (err error) {
-	if normalized := normalizeRequestIP(ip); normalized != "" {
-		ip = normalized
-	}
+	ip = normalizeRequestIP(ip)
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapActivations, true)
 	if err != nil {
 		return err
@@ -171,9 +167,7 @@ func (s *FloatingService) Heartbeat(ctx context.Context, licenseKey, identifier,
 // HeartbeatWithIP renews a floating session and samples its client IP
 // into the license audit.
 func (s *FloatingService) HeartbeatWithIP(ctx context.Context, licenseKey, identifier, productID, ip, peer string) (out *CheckOutResult, err error) {
-	if normalized := normalizeRequestIP(ip); normalized != "" {
-		ip = normalized
-	}
+	ip = normalizeRequestIP(ip)
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapActivations, true)
 	if err != nil {
 		return nil, err

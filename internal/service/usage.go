@@ -95,9 +95,7 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (ou
 	if in.Quantity <= 0 {
 		in.Quantity = 1
 	}
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 
 	// Public SDK endpoint: collapse every "license unavailable"
 	// condition into 404 LICENSE_NOT_FOUND. A leaked "exists but
@@ -279,9 +277,7 @@ func (s *UsageService) GetQuotaStatusForPortal(ctx context.Context, licenseKey, 
 }
 
 func (s *UsageService) getQuotaStatus(ctx context.Context, licenseKey, feature, productID, ip, peer string, enforceIPPolicy bool) (out *QuotaStatus, err error) {
-	if normalized := normalizeRequestIP(ip); normalized != "" {
-		ip = normalized
-	}
+	ip = normalizeRequestIP(ip)
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, "", true)
 	if err != nil {
 		return nil, err

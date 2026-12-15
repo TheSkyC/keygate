@@ -889,9 +889,7 @@ func (s *ReleaseService) DeleteDraft(ctx context.Context, releaseID string) erro
 // GenerateDownload returns a license-gated presigned GET URL for the
 // (release, platform) artifact matching the request.
 func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput) (out *DownloadResult, err error) {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	in.Platform = NormalizePlatform(in.Platform)
 	if err := validatePlatform(in.Platform); err != nil {
 		return nil, apperr.New(400, "INVALID_PLATFORM", err.Error())
@@ -1174,9 +1172,7 @@ func (s *ReleaseService) FeedCutoff(ctx context.Context, licenseKey, productID s
 // license IP audit. It is the license-key feed entry point, so the
 // license allowlist applies here when enabled.
 func (s *ReleaseService) FeedCutoffWithIP(ctx context.Context, licenseKey, productID, ip, peer string) (out *time.Time, err error) {
-	if normalized := normalizeRequestIP(ip); normalized != "" {
-		ip = normalized
-	}
+	ip = normalizeRequestIP(ip)
 	lic, err := loadLicenseForSDK(ctx, s.store, licenseKey, productID, model.CapReleases, true)
 	if err != nil {
 		return nil, err
@@ -1219,9 +1215,7 @@ func (s *ReleaseService) FeedCutoffForToken(ctx context.Context, licenseID, prod
 // FeedCutoffForTokenWithIP is FeedCutoffForToken with client
 // attribution for the license IP audit.
 func (s *ReleaseService) FeedCutoffForTokenWithIP(ctx context.Context, licenseID, productID, identifier, ip, peer string) (out *time.Time, err error) {
-	if normalized := normalizeRequestIP(ip); normalized != "" {
-		ip = normalized
-	}
+	ip = normalizeRequestIP(ip)
 	lic, err := s.store.FindLicenseByID(ctx, licenseID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

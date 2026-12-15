@@ -8,6 +8,39 @@ import (
 	"github.com/tabloy/keygate/internal/store"
 )
 
+func TestLicenseServiceDropsInvalidClientIP(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 3)
+	svc, _ := newDeviceSeatService(t, s)
+
+	if _, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "invalid-ip-machine", IdentifierType: "device",
+		IPAddress: "not-an-ip", PeerIP: "also-not-an-ip",
+	}); err != nil {
+		t.Fatalf("activate with invalid IP: %v", err)
+	}
+	seats, err := s.ListDeviceSeats(ctx, lic.ID, "all", store.Page{Limit: 10})
+	if err != nil || len(seats.Seats) != 1 {
+		t.Fatalf("device seats = %+v, err %v", seats, err)
+	}
+	if seat := seats.Seats[0]; seat.ClaimIP != "" || seat.LastIP != "" || seat.LastSeenAt != nil {
+		t.Fatalf("device seat stored invalid IP data: %+v", seat)
+	}
+	act, err := s.FindActivation(ctx, lic.ID, "invalid-ip-machine")
+	if err != nil {
+		t.Fatalf("find activation: %v", err)
+	}
+	if act.IPAddress != "" || act.LastIP != "" || act.LastSeenAt != nil {
+		t.Fatalf("activation stored invalid IP data: first=%q last=%q seen=%v",
+			act.IPAddress, act.LastIP, act.LastSeenAt)
+	}
+	if _, total, err := s.ListLicenseIPActivity(ctx, lic.ID, "", 0, 10); err != nil || total != 0 {
+		t.Fatalf("invalid IP created audit rows: total=%d err=%v", total, err)
+	}
+}
+
 func TestLicenseServiceRecordsIPAudit(t *testing.T) {
 	s := setupDeviceSeatServiceDB(t)
 	defer s.Close()

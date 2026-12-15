@@ -46,9 +46,7 @@ type FeatureStatus struct {
 }
 
 func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (out *CheckResult, err error) {
-	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
-		in.IPAddress = ip
-	}
+	in.IPAddress = normalizeRequestIP(in.IPAddress)
 	// Public SDK endpoint: a 404 for any inaccessible license closes
 	// the existence-oracle. We use usabilityRequired=true so the
 	// suspended/revoked/expired status strings never escape this
