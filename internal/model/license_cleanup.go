@@ -30,12 +30,57 @@ const (
 	LicenseCleanupReasonInvalidStatus      LicenseCleanupReason = "invalid_status"
 )
 
+// LicenseCleanupType is the filterable class of an ended license. It is not
+// stored: it is derived at query time from the status, expiry and grace period
+// so a stale row that has not been swept to "expired" can be previewed
+// explicitly without making it part of the default cleanup scope.
+type LicenseCleanupType string
+
+const (
+	LicenseCleanupTypeRevoked      LicenseCleanupType = "revoked"
+	LicenseCleanupTypeExpired      LicenseCleanupType = "expired"
+	LicenseCleanupTypeCanceled     LicenseCleanupType = "canceled"
+	LicenseCleanupTypeStaleExpired LicenseCleanupType = "stale_expired"
+)
+
 // LicenseCleanupAssessment is the server-side answer to whether a license is
 // permanently deletable. It is shared by single deletion and bulk cleanup so
 // the UI cannot widen either operation's eligibility rules.
 type LicenseCleanupAssessment struct {
 	Deletable bool                 `json:"deletable"`
 	Reason    LicenseCleanupReason `json:"reason,omitempty"`
+}
+
+// LicenseCleanupTypeFor classifies a license for the cleanup preview. It
+// deliberately returns the empty string for still-usable rows and for
+// suspended rows, which are never part of an "ended license" filter.
+//
+// StaleExpired is the same rule as AssessLicenseCleanup's active/trialing/
+// past_due branch: the stored status has not been swept yet, but valid_until
+// plus the plan's grace period is already in the past.
+func LicenseCleanupTypeFor(lic *License, now time.Time) LicenseCleanupType {
+	if lic == nil {
+		return ""
+	}
+	switch lic.Status {
+	case StatusRevoked:
+		return LicenseCleanupTypeRevoked
+	case StatusExpired:
+		return LicenseCleanupTypeExpired
+	case StatusCanceled:
+		if lic.ValidUntil == nil || !lic.ValidUntil.After(now) {
+			return LicenseCleanupTypeCanceled
+		}
+	case StatusActive, StatusTrialing, StatusPastDue:
+		if lic.ValidUntil == nil {
+			return ""
+		}
+		grace := time.Duration(lic.GraceDays()) * 24 * time.Hour
+		if now.After(lic.ValidUntil.Add(grace)) {
+			return LicenseCleanupTypeStaleExpired
+		}
+	}
+	return ""
 }
 
 // HasPaymentRecord reports whether a license is linked to a payment channel.

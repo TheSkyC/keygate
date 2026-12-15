@@ -1155,7 +1155,9 @@ func main() {
 		// ─── License CRUD + lifecycle: also reachable by licenses:write keys ───
 		licWrite.GET("/licenses", adminH.ListLicenses)
 		licWrite.GET("/licenses/export", adminH.ExportLicenses)
+		licWrite.POST("/licenses/cleanup/preview", adminH.PreviewLicenseCleanup)
 		licWrite.GET("/licenses/:id", adminH.GetLicense)
+		licWrite.DELETE("/licenses/:id", adminH.DeleteLicense)
 		licWrite.GET("/licenses/:id/key", adminH.RevealLicenseKey)
 		licWrite.PUT("/licenses/:id/key", adminH.ChangeLicenseKey)
 		licWrite.POST("/licenses/:id/rotate-key", adminH.RotateLicenseKey)
