@@ -156,8 +156,8 @@ function put<T>(path: string, body?: unknown) {
 function patch<T>(path: string, body?: unknown) {
   return request<T>(path, { method: "PATCH", body: body ? JSON.stringify(body) : undefined })
 }
-function del<T>(path: string) {
-  return request<T>(path, { method: "DELETE" })
+function del<T>(path: string, body?: unknown) {
+  return request<T>(path, { method: "DELETE", body: body ? JSON.stringify(body) : undefined })
 }
 
 // ─── Site Config (public, no auth) ───
@@ -453,6 +453,7 @@ export const admin = {
       offset: number
       license_key_hints: Record<string, string>
       license_key_prefixes: Record<string, string>
+      license_cleanup: Record<string, LicenseCleanupAssessment>
     }>(`/admin/licenses?${q}`)
   },
   // The licence keeps its own shape; only the key is gone, replaced by
@@ -464,6 +465,7 @@ export const admin = {
         license_key_prefix: string
         key_usable: boolean
         key_unusable_reason?: string
+        cleanup: LicenseCleanupAssessment
       }
     >(`/admin/licenses/${id}`),
   // The key is never in a list or detail payload — one explicit
@@ -504,6 +506,12 @@ export const admin = {
   reinstateLicense: (id: string) =>
     post<{ status: string; usable?: boolean; notice?: string }>(`/admin/licenses/${id}/reinstate`),
   refundLicense: (id: string) => post(`/admin/licenses/${id}/refund`),
+  deleteLicense: (id: string, data?: { reason?: string; confirm_key?: string }) =>
+    del<LicenseDeletionResult>(`/admin/licenses/${id}`, data),
+  previewLicenseCleanup: (data: LicenseCleanupFilter) =>
+    post<LicenseCleanupPreview>("/admin/licenses/cleanup/preview", data),
+  cleanupLicenses: (data: LicenseCleanupBulkRequest) =>
+    post<LicenseCleanupBulkResult>("/admin/licenses/cleanup", data),
 
   deleteActivation: (id: string) => del(`/admin/activations/${id}`),
 
@@ -939,6 +947,7 @@ export interface License {
   // Admin list/detail carry a last-four hint instead — see PortalLicense.
   license_key?: string
   payment_provider?: string
+  batch_id?: string
   // Set only for subscription-backed Stripe licenses. A one-time
   // purchase has no subscription, so nothing to change, cancel, or
   // update a payment method for.
@@ -985,6 +994,8 @@ export interface License {
   // in its own table, so activation_count reads zero for one however
   // full it is; this is the number that answers "how full" there.
   active_session_count?: number
+  // Device seats still occupying a device-scoped licence.
+  device_seat_count?: number
   activations?: Activation[]
   seats?: Seat[]
   addons?: LicenseAddon[]
@@ -1046,7 +1057,121 @@ export interface LicenseBatchResult {
   batch_id: string
   requested_count: number
   created_count: number
+  missing_count: number
   licenses: LicenseBatchItem[]
+}
+
+export type LicenseCleanupReason =
+  | "still_active"
+  | "suspended"
+  | "payment_record"
+  | "subscription_record"
+  | "invalid_status"
+  | "not_found"
+  | "out_of_scope"
+
+export interface LicenseCleanupAssessment {
+  deletable: boolean
+  reason?: LicenseCleanupReason
+}
+
+export type LicenseCleanupType = "revoked" | "expired" | "canceled" | "stale_expired"
+export type LicenseCleanupActivationState = "activated" | "unactivated"
+
+export interface LicenseCleanupFilter {
+  product_id: string
+  plan_id?: string
+  batch_id?: string
+  notes?: string
+  created_from?: string
+  created_to?: string
+  invalidated_from?: string
+  invalidated_to?: string
+  types?: LicenseCleanupType[]
+  activation_state?: LicenseCleanupActivationState
+  min_device_seats?: number
+  max_device_seats?: number
+  limit?: number
+  offset?: number
+}
+
+export interface LicenseCleanupPreviewItem {
+  id: string
+  product_id: string
+  product_name: string
+  plan_id: string
+  plan_name: string
+  batch_id?: string
+  email: string
+  status: string
+  cleanup_type: LicenseCleanupType
+  valid_until?: string
+  invalidated_at?: string
+  created_at: string
+  notes?: string
+  activation_count: number
+  device_seat_count: number
+  active_session_count: number
+  deletable: boolean
+  reason?: LicenseCleanupReason
+  license_key_prefix?: string
+  license_key_hint?: string
+  license_key_masked: string
+}
+
+export interface LicenseCleanupPreview {
+  items: LicenseCleanupPreviewItem[]
+  total: number
+  eligible: number
+  protected: number
+  released_device_seats: number
+  by_status: Record<string, number>
+  by_type: Partial<Record<LicenseCleanupType, number>>
+  by_reason: Partial<Record<LicenseCleanupReason, number>>
+  selection_token: string
+  limit: number
+  offset: number
+}
+
+export interface LicenseCleanupBulkRequest extends LicenseCleanupFilter {
+  selection_mode: "selected" | "all"
+  license_ids?: string[]
+  selection_token: string
+  confirm_count: number
+  reason?: string
+}
+
+export interface LicenseCleanupBulkSkippedItem {
+  license_id: string
+  reason: LicenseCleanupReason
+}
+
+export interface LicenseCleanupBulkResult {
+  batch_operation_id: string
+  requested_count: number
+  deleted_count: number
+  skipped_count: number
+  released_device_seats: number
+  deleted_license_ids: string[]
+  skipped_items: LicenseCleanupBulkSkippedItem[]
+  completed_at: string
+}
+
+export interface LicenseDeletionResult {
+  license_id: string
+  product_id: string
+  plan_id: string
+  batch_id?: string
+  email: string
+  status_before: string
+  valid_until?: string
+  created_at: string
+  activation_count: number
+  released_device_seats: number
+  license_key_prefix?: string
+  license_key_hint?: string
+  license_key_masked: string
+  deleted_at: string
 }
 
 // The portal always receives the key: it is the customer's own
