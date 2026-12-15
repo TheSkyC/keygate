@@ -80,6 +80,7 @@ import {
   type UsageCounter,
 } from "@/lib/api"
 import { formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib/utils"
+import { LicenseCleanupDialog } from "./license-cleanup-dialog"
 import { cleanupReasonLabel } from "./license-cleanup-utils"
 import { DeleteLicenseDialog, type LicenseDeleteTarget } from "./license-delete-dialog"
 
@@ -276,6 +277,7 @@ export default function LicensesPage() {
   const products = productsData?.products || []
   const { items: licenses, total, totalPages } = pg.from(data, data?.licenses)
   const [deleteTarget, setDeleteTarget] = useState<LicenseDeleteTarget | null>(null)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
 
   // Set as the form is submitted, before the mutation is pending, so a
   // double click issues one license, not two.
@@ -339,9 +341,14 @@ export default function LicensesPage() {
             {t(total === 1 ? "licenses.totalOne" : "licenses.totalMany", { count: total.toLocaleString(locale) })}
           </p>
         </div>
-        <Button onClick={() => setCreating(true)}>
-          <Plus className="h-4 w-4 mr-2" /> {t("licenses.issue")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setCleanupOpen(true)}>
+            <Trash2 className="h-4 w-4 mr-2" /> {t("licenses.cleanupToolbar")}
+          </Button>
+          <Button onClick={() => setCreating(true)}>
+            <Plus className="h-4 w-4 mr-2" /> {t("licenses.issue")}
+          </Button>
+        </div>
       </div>
 
       {/* Three controls do not fit side by side on a phone, so they
@@ -540,6 +547,8 @@ export default function LicensesPage() {
 
       {/* Detail */}
       {viewing && <LicenseDetail key={viewing} id={viewing} onClose={() => setViewing(null)} />}
+
+      {cleanupOpen && <LicenseCleanupDialog initialProductId={productFilter} onClose={() => setCleanupOpen(false)} />}
 
       {deleteTarget && (
         <DeleteLicenseDialog
