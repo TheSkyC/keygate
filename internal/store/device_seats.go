@@ -8,6 +8,7 @@ import (
 
 	"github.com/uptrace/bun"
 
+	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/model"
 )
 
@@ -75,6 +76,7 @@ type DeviceSeatActivation struct {
 	AlreadyActivated  bool
 	SeatCreated       bool
 	MovedToMember     bool
+	IPChanged         bool
 	LicenseValidUntil *time.Time
 }
 
@@ -83,6 +85,20 @@ func deviceSeatExpired(now, deadline time.Time, graceDays int) bool {
 		deadline = deadline.Add(time.Duration(graceDays) * 24 * time.Hour)
 	}
 	return !now.Before(deadline)
+}
+
+// touchDeviceSeatIPIn records the latest address that successfully used
+// a seat without touching its immutable claim_ip or its expiry timing.
+func (s *Store) touchDeviceSeatIPIn(ctx context.Context, db bun.IDB, seatID, ip string) error {
+	normalized, ok := ippolicy.Normalize(ip)
+	if !ok {
+		return nil
+	}
+	_, err := db.NewRaw(`
+		UPDATE device_seats
+		   SET last_ip = ?, last_seen_at = now(), updated_at = now()
+		 WHERE id = ?`, normalized, seatID).Exec(ctx)
+	return err
 }
 
 // ActivateDeviceSeatForKey takes a device seat or restores the existing one.
@@ -95,6 +111,9 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 	}
 	if act.ID == "" {
 		act.ID = newID()
+	}
+	if normalized, ok := ippolicy.Normalize(act.IPAddress); ok {
+		act.IPAddress = normalized
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -188,6 +207,8 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 		if err := tx.NewRaw("SELECT now()").Scan(ctx, &now); err != nil {
 			return nil, err
 		}
+		previousIP := seat.LastIP
+		ipChanged := act.IPAddress != "" && act.IPAddress != previousIP
 		deadline := model.DeviceSeatEffectiveDeadline(seat.ValidUntil, licRow.ValidUntil)
 		if deviceSeatExpired(now, deadline, graceDays) {
 			return nil, ErrDeviceSeatExpired
@@ -201,28 +222,42 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 					UPDATE activations
 					   SET seat_id = ?, predates_member_keys = false,
 					       device_seat_id = ?, last_verified = now(),
+					       last_ip = CASE WHEN ? <> '' THEN ? ELSE last_ip END,
+					       last_seen_at = CASE WHEN ? <> '' THEN now() ELSE last_seen_at END,
 					       label = CASE WHEN ? <> '' THEN ? ELSE label END
 					 WHERE id = ?`,
-					act.SeatID, seat.ID, act.Label, act.Label, act.ID).Exec(ctx); err != nil {
+					act.SeatID, seat.ID, act.IPAddress, act.IPAddress, act.IPAddress,
+					act.Label, act.Label, act.ID).Exec(ctx); err != nil {
 					return nil, err
 				}
 			} else {
 				if _, err := tx.NewRaw(`
 					UPDATE activations
 					   SET device_seat_id = ?, last_verified = now(),
+					       last_ip = CASE WHEN ? <> '' THEN ? ELSE last_ip END,
+					       last_seen_at = CASE WHEN ? <> '' THEN now() ELSE last_seen_at END,
 					       label = CASE WHEN ? <> '' THEN ? ELSE label END
 					 WHERE id = ?`,
-					seat.ID, act.Label, act.Label, act.ID).Exec(ctx); err != nil {
+					seat.ID, act.IPAddress, act.IPAddress, act.IPAddress,
+					act.Label, act.Label, act.ID).Exec(ctx); err != nil {
 					return nil, err
 				}
 			}
+			if err := s.touchDeviceSeatIPIn(ctx, tx, seat.ID, act.IPAddress); err != nil {
+				return nil, err
+			}
 			if err := tx.Commit(); err != nil {
 				return nil, err
+			}
+			if act.IPAddress != "" {
+				seat.LastIP = act.IPAddress
+				seat.LastSeenAt = &now
 			}
 			return &DeviceSeatActivation{
 				Seat:              &seat,
 				AlreadyActivated:  true,
 				MovedToMember:     moved,
+				IPChanged:         ipChanged,
 				LicenseValidUntil: licRow.ValidUntil,
 			}, nil
 		}
@@ -234,11 +269,22 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 		if _, err := tx.NewInsert().Model(act).Exec(ctx); err != nil {
 			return nil, err
 		}
+		if err := s.updateActivationIPIn(ctx, tx, act.ID, act.IPAddress); err != nil {
+			return nil, err
+		}
+		if err := s.touchDeviceSeatIPIn(ctx, tx, seat.ID, act.IPAddress); err != nil {
+			return nil, err
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
+		if act.IPAddress != "" {
+			seat.LastIP = act.IPAddress
+			seat.LastSeenAt = &now
+		}
 		return &DeviceSeatActivation{
 			Seat:              &seat,
+			IPChanged:         ipChanged,
 			LicenseValidUntil: licRow.ValidUntil,
 		}, nil
 	}
@@ -278,18 +324,21 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 	if err := tx.NewRaw(`
 		INSERT INTO device_seats (
 			id, license_id, seat_no, device_identifier, identifier_type,
-			device_label, activation_term_minutes, activated_at, valid_until,
+			device_label, claim_ip, last_ip, last_seen_at,
+			activation_term_minutes, activated_at, valid_until,
 			expiry_source, expiry_note, revoked_at, last_verified_at,
 			created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, now(), now() + make_interval(mins => ?),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now(), now() + make_interval(mins => ?),
 		        ?, '', NULL, NULL, now(), now())
 		RETURNING id, license_id, seat_no, device_identifier, identifier_type,
-		          device_label, activation_term_minutes, activated_at, valid_until,
+		          device_label, claim_ip, last_ip, last_seen_at,
+		          activation_term_minutes, activated_at, valid_until,
 		          expiry_source, expiry_note, revoked_at, last_verified_at,
 		          created_at, updated_at`,
 		seatID, act.LicenseID, maxSeatNo+1, act.Identifier, act.IdentifierType,
-		act.Label, licRow.ActivationTermMinutes, licRow.ActivationTermMinutes,
+		act.Label, act.IPAddress, act.IPAddress,
+		licRow.ActivationTermMinutes, licRow.ActivationTermMinutes,
 		model.DeviceSeatExpiryAutomatic,
 	).Scan(ctx, &seat); err != nil {
 		return nil, err
@@ -297,6 +346,9 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 
 	act.DeviceSeatID = seat.ID
 	if _, err := tx.NewInsert().Model(act).Exec(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.updateActivationIPIn(ctx, tx, act.ID, act.IPAddress); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -312,7 +364,7 @@ func (s *Store) ActivateDeviceSeatForKey(ctx context.Context, act *model.Activat
 // VerifyDeviceSeat locks the seat binding, checks its revocation and deadline
 // against the database clock, and touches both the seat and activation. It
 // returns the seat and the licence-wide deadline read in the same transaction.
-func (s *Store) VerifyDeviceSeat(ctx context.Context, licenseID, activationID, seatID, identifier string, graceDays int) (*model.DeviceSeat, *time.Time, error) {
+func (s *Store) VerifyDeviceSeat(ctx context.Context, licenseID, activationID, seatID, identifier, ip string, graceDays int) (*model.DeviceSeat, *time.Time, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, err
@@ -357,15 +409,22 @@ func (s *Store) VerifyDeviceSeat(ctx context.Context, licenseID, activationID, s
 		return nil, nil, ErrDeviceSeatExpired
 	}
 
+	normalizedIP, ipOK := ippolicy.Normalize(ip)
 	if _, err := tx.NewRaw(`
 		UPDATE device_seats
-		   SET last_verified_at = now(), updated_at = now()
-		 WHERE id = ?`, seatID).Exec(ctx); err != nil {
+		   SET last_verified_at = now(),
+		       last_ip = CASE WHEN ? <> '' THEN ? ELSE last_ip END,
+		       last_seen_at = CASE WHEN ? <> '' THEN now() ELSE last_seen_at END,
+		       updated_at = now()
+		 WHERE id = ?`, normalizedIP, normalizedIP, normalizedIP, seatID).Exec(ctx); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.NewRaw(`
-		UPDATE activations SET last_verified = now() WHERE id = ?`,
-		activationID).Exec(ctx); err != nil {
+		UPDATE activations
+		   SET last_verified = now(),
+		       last_ip = CASE WHEN ? <> '' THEN ? ELSE last_ip END,
+		       last_seen_at = CASE WHEN ? <> '' THEN now() ELSE last_seen_at END
+		 WHERE id = ?`, normalizedIP, normalizedIP, normalizedIP, activationID).Exec(ctx); err != nil {
 		return nil, nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -373,6 +432,10 @@ func (s *Store) VerifyDeviceSeat(ctx context.Context, licenseID, activationID, s
 	}
 	verifiedAt := licRow.Now
 	seat.LastVerifiedAt = &verifiedAt
+	if ipOK {
+		seat.LastIP = normalizedIP
+		seat.LastSeenAt = &verifiedAt
+	}
 	return &seat, licRow.ValidUntil, nil
 }
 

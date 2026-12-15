@@ -21,6 +21,7 @@ import (
 	"github.com/uptrace/bun/driver/pgdriver"
 
 	"github.com/tabloy/keygate/internal/crypto"
+	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/model"
 )
@@ -1835,9 +1836,18 @@ func (s *Store) FindActivation(ctx context.Context, licenseID, identifier string
 		Where("license_id = ? AND identifier = ?", licenseID, identifier).Scan(ctx)
 }
 
-func (s *Store) TouchActivation(ctx context.Context, id string) error {
+func (s *Store) TouchActivation(ctx context.Context, id, ip string) error {
+	normalized, ok := ippolicy.Normalize(ip)
+	if !ok {
+		_, err := s.DB.NewUpdate().Model((*model.Activation)(nil)).
+			Set("last_verified = now()").Where("id = ?", id).Exec(ctx)
+		return err
+	}
 	_, err := s.DB.NewUpdate().Model((*model.Activation)(nil)).
-		Set("last_verified = now()").Where("id = ?", id).Exec(ctx)
+		Set("last_verified = now()").
+		Set("last_ip = ?", normalized).
+		Set("last_seen_at = now()").
+		Where("id = ?", id).Exec(ctx)
 	return err
 }
 
@@ -3124,6 +3134,9 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 	if act.ID == "" {
 		act.ID = newID()
 	}
+	if normalized, ok := ippolicy.Normalize(act.IPAddress); ok {
+		act.IPAddress = normalized
+	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -3218,6 +3231,9 @@ func (s *Store) activateWithinLimit(ctx context.Context, act *model.Activation, 
 
 	_, err = tx.NewInsert().Model(act).Exec(ctx)
 	if err != nil {
+		return err
+	}
+	if err := s.updateActivationIPIn(ctx, tx, act.ID, act.IPAddress); err != nil {
 		return err
 	}
 	if firstActivation {

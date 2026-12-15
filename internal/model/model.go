@@ -437,6 +437,11 @@ type License struct {
 	StripePendingUpdateExpiresAt *time.Time `bun:"stripe_pending_update_expires_at" json:"stripe_pending_update_expires_at,omitempty"`
 
 	Status string `bun:",notnull,default:'active'" json:"status"`
+	// License-level IP policy. The admin API exposes these through a
+	// dedicated policy endpoint; keeping them out of the general License
+	// payload prevents the customer portal from learning policy details.
+	IPWhitelistEnabled       bool `bun:",notnull,default:false" json:"-"`
+	DeviceSeatIPLimitEnabled bool `bun:",notnull,default:false" json:"-"`
 	// ActivationTermMinutes is the plan's term frozen when this licence was
 	// issued. The first successful activation writes ValidUntil from the
 	// database clock; later activations never reset it. ActivationTermDays
@@ -684,14 +689,18 @@ const (
 type Activation struct {
 	bun.BaseModel `bun:"table:activations"`
 
-	ID             string    `bun:",pk" json:"id"`
-	LicenseID      string    `bun:",notnull" json:"license_id"`
-	Identifier     string    `bun:",notnull" json:"identifier"`
-	IdentifierType string    `bun:",notnull" json:"identifier_type"`
-	Label          string    `json:"label,omitempty"`
-	IPAddress      string    `json:"ip_address,omitempty"`
-	LastVerified   time.Time `bun:",nullzero,default:now()" json:"last_verified"`
-	CreatedAt      time.Time `bun:",nullzero,default:now()" json:"created_at"`
+	ID             string `bun:",pk" json:"id"`
+	LicenseID      string `bun:",notnull" json:"license_id"`
+	Identifier     string `bun:",notnull" json:"identifier"`
+	IdentifierType string `bun:",notnull" json:"identifier_type"`
+	Label          string `json:"label,omitempty"`
+	IPAddress      string `json:"ip_address,omitempty"`
+	// LastIP and LastSeenAt track the most recent verified/used address.
+	// IPAddress above remains the first activation address for compatibility.
+	LastIP       string     `bun:",notnull,default:''" json:"last_ip,omitempty"`
+	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
+	LastVerified time.Time  `bun:",nullzero,default:now()" json:"last_verified"`
+	CreatedAt    time.Time  `bun:",nullzero,default:now()" json:"created_at"`
 	// SeatID is the member whose key activated the device; empty for
 	// the owner's key. Removing the member removes the device.
 	SeatID string `bun:",nullzero" json:"seat_id,omitempty"`
@@ -737,6 +746,9 @@ type DeviceSeat struct {
 	DeviceIdentifier      string     `bun:",notnull" json:"-"`
 	IdentifierType        string     `bun:",notnull,default:''" json:"identifier_type"`
 	DeviceLabel           string     `bun:",notnull,default:''" json:"device_label,omitempty"`
+	ClaimIP               string     `bun:",notnull,default:''" json:"claim_ip,omitempty"`
+	LastIP                string     `bun:",notnull,default:''" json:"last_ip,omitempty"`
+	LastSeenAt            *time.Time `json:"last_seen_at,omitempty"`
 	ActivationTermMinutes int        `bun:",notnull" json:"activation_term_minutes"`
 	ActivatedAt           time.Time  `bun:",notnull" json:"activated_at"`
 	ValidUntil            time.Time  `bun:",notnull" json:"valid_until"`

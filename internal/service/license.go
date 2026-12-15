@@ -84,6 +84,9 @@ type ActivateResult struct {
 }
 
 func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*ActivateResult, error) {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return nil, lockedOut(retryAfter)
@@ -141,7 +144,13 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	// moves to them (see Store.ActivateForKey).
 	seatID := keySeatID(lic)
 	if existing, err := s.store.FindActivation(ctx, lic.ID, in.Identifier); err == nil && (seatID == "" || existing.SeatID == seatID) {
-		_ = s.store.TouchActivation(ctx, existing.ID)
+		_ = s.store.TouchActivation(ctx, existing.ID, in.IPAddress)
+		recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+			LicenseID: lic.ID, ActivationID: existing.ID, DeviceSeatID: existing.DeviceSeatID,
+			DeviceRef: ipDeviceRef(existing.IdentifierType, existing.Identifier),
+			Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
+			IPAddress: in.IPAddress, RecordEvent: false,
+		})
 		middleware.LicenseActivations.WithLabelValues(lic.ProductID, "already_activated").Inc()
 		token, _, err := s.signToken(ctx, lic, in.Identifier, in.Nonce)
 		if err != nil {
@@ -180,7 +189,13 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		// answer that read would have given: a repeat activation is
 		// the licence working, not a failure.
 		if errors.Is(err, store.ErrAlreadyActivated) {
-			_ = s.store.TouchActivation(ctx, act.ID)
+			_ = s.store.TouchActivation(ctx, act.ID, in.IPAddress)
+			recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+				LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
+				DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
+				Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
+				IPAddress: in.IPAddress, RecordEvent: false,
+			})
 			if errors.Is(err, store.ErrDeviceMoved) {
 				s.store.Audit(ctx, &model.AuditLog{
 					Entity: "license", EntityID: lic.ID, Action: "device_moved_to_member",
@@ -225,6 +240,12 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 		lic = fresh
 	}
 
+	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
+		DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
+		Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
+		IPAddress: in.IPAddress, RecordEvent: true,
+	})
 	s.store.Audit(ctx, &model.AuditLog{
 		Entity: "license", EntityID: lic.ID, Action: "activated",
 		ActorType: "sdk", IPAddress: in.IPAddress,
@@ -319,6 +340,9 @@ type VerifyResult struct {
 }
 
 func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyResult, error) {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return nil, lockedOut(retryAfter)
@@ -386,7 +410,14 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 		// oracle: 403 NOT_ACTIVATED tells the attacker a key is real.
 		return nil, licenseNotFound()
 	}
-	_ = s.store.TouchActivation(ctx, act.ID)
+	previousIP := act.LastIP
+	_ = s.store.TouchActivation(ctx, act.ID, in.IPAddress)
+	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: act.DeviceSeatID,
+		DeviceRef: ipDeviceRef(act.IdentifierType, act.Identifier),
+		Action:    model.IPActionVerify, Outcome: model.IPOutcomeAllowed,
+		IPAddress: in.IPAddress, RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
+	})
 
 	planName := ""
 	if lic.Plan != nil {
@@ -439,6 +470,9 @@ type DeactivateInput struct {
 }
 
 func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) error {
+	if ip := normalizeRequestIP(in.IPAddress); ip != "" {
+		in.IPAddress = ip
+	}
 	if s.failures != nil {
 		if blocked, retryAfter := s.failures.IsBlocked(middleware.FailureKeyIP(in.IPAddress)); blocked {
 			return lockedOut(retryAfter)
@@ -488,6 +522,14 @@ func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) err
 		return apperr.Internal(err)
 	}
 
+	// The activation row is already deleted, so the event keeps the seat
+	// and non-reversible device reference but not the dangling activation ID.
+	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, DeviceSeatID: act.DeviceSeatID,
+		DeviceRef: ipDeviceRef(act.IdentifierType, act.Identifier),
+		Action:    model.IPActionDeactivate, Outcome: model.IPOutcomeAllowed,
+		IPAddress: in.IPAddress, RecordEvent: true,
+	})
 	s.store.Audit(ctx, &model.AuditLog{
 		Entity: "license", EntityID: lic.ID, Action: "deactivated",
 		ActorType: "sdk", IPAddress: in.IPAddress,

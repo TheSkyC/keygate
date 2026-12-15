@@ -65,6 +65,13 @@ func (s *LicenseService) activateDeviceSeat(ctx context.Context, lic *model.Lice
 		return nil, apperr.Internal(err)
 	}
 
+	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: outcome.Seat.ID,
+		DeviceRef: model.DeviceSeatReference(in.Identifier),
+		Action:    model.IPActionActivate, Outcome: model.IPOutcomeAllowed,
+		IPAddress: in.IPAddress, RecordEvent: outcome.SeatCreated || outcome.IPChanged,
+	})
+
 	if outcome.AlreadyActivated {
 		if outcome.MovedToMember {
 			s.store.Audit(ctx, &model.AuditLog{
@@ -141,8 +148,9 @@ func (s *LicenseService) verifyDeviceSeat(ctx context.Context, lic *model.Licens
 	}
 
 	grace := s.effectiveGraceDays(lic)
+	previousIP := act.LastIP
 	seat, licenseUntil, err := s.store.VerifyDeviceSeat(
-		ctx, lic.ID, act.ID, act.DeviceSeatID, in.Identifier, grace,
+		ctx, lic.ID, act.ID, act.DeviceSeatID, in.Identifier, in.IPAddress, grace,
 	)
 	if err != nil {
 		return fail("unusable")
@@ -161,6 +169,12 @@ func (s *LicenseService) verifyDeviceSeat(ctx context.Context, lic *model.Licens
 		planName = lic.Plan.Name
 	}
 	middleware.LicenseVerifications.WithLabelValues(lic.ProductID, "valid").Inc()
+	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
+		LicenseID: lic.ID, ActivationID: act.ID, DeviceSeatID: seat.ID,
+		DeviceRef: model.DeviceSeatReference(in.Identifier),
+		Action:    model.IPActionVerify, Outcome: model.IPOutcomeAllowed,
+		IPAddress: in.IPAddress, RecordEvent: in.IPAddress != "" && previousIP != in.IPAddress,
+	})
 
 	return &VerifyResult{
 		Status:              lic.Status,
