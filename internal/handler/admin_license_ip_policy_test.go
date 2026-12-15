@@ -80,8 +80,8 @@ func TestAdminLicenseIPPolicyAndAllowlist(t *testing.T) {
 	deleteURL := allowURL + "/" + entryID
 	code, out = f.call(h.DeleteLicenseIPAllowlist, http.MethodDelete, deleteURL, "", bound,
 		param, gin.Param{Key: "entry_id", Value: entryID})
-	if code != http.StatusConflict || errCode(out) != "IP_ALLOWLIST_EMPTY" {
-		t.Fatalf("delete last enabled entry = %d %v, want 409 IP_ALLOWLIST_EMPTY", code, out)
+	if code != http.StatusBadRequest || errCode(out) != "IP_ALLOWLIST_EMPTY" {
+		t.Fatalf("delete last enabled entry = %d %v, want 400 IP_ALLOWLIST_EMPTY", code, out)
 	}
 
 	code, out = f.call(h.UpdateLicenseIPPolicy, http.MethodPatch, policyURL,

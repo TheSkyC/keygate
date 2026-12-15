@@ -165,8 +165,8 @@ func (h *AdminHandler) DeleteLicenseIPAllowlist(c *gin.Context) {
 		response.Err(c, http.StatusNotFound, "IP_ALLOWLIST_NOT_FOUND", "allowlist entry not found")
 		return
 	case errors.Is(err, store.ErrIPAllowlistEmpty):
-		response.Conflict(c, "IP_ALLOWLIST_EMPTY",
-			"cannot delete the last allowlist entry while the IP whitelist is enabled", nil)
+		response.Err(c, http.StatusBadRequest, "IP_ALLOWLIST_EMPTY",
+			"cannot delete the last allowlist entry while the IP whitelist is enabled")
 		return
 	case err != nil:
 		response.Internal(c, err)
