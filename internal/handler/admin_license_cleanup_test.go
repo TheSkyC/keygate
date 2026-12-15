@@ -170,6 +170,17 @@ func addCleanupDevice(t *testing.T, f *apiFixture, lic *model.License, seq int) 
 	return deviceID
 }
 
+func makeCleanupLicenseDeviceScoped(t *testing.T, f *apiFixture, lic *model.License) {
+	t.Helper()
+	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
+		Set("activation_term_scope = ?", model.ActivationTermScopeDevice).
+		Set("activation_term_minutes = ?", 24*60).
+		Where("id = ?", lic.ID).
+		Exec(f.ctx); err != nil {
+		t.Fatalf("make cleanup license device-scoped: %v", err)
+	}
+}
+
 func addCleanupSubscription(t *testing.T, f *apiFixture, lic *model.License, plan *model.Plan) {
 	t.Helper()
 	sub := &model.Subscription{
@@ -220,12 +231,7 @@ func TestLicenseListAndDetailExposeCleanupEligibility(t *testing.T) {
 	plan := newCleanupPlan(t, f, 7)
 
 	clean, _ := newCleanupLicense(t, f, plan.ID, model.StatusRevoked, "", nil)
-	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
-		Set("activation_term_scope = ?", model.ActivationTermScopeDevice).
-		Where("id = ?", clean.ID).
-		Exec(f.ctx); err != nil {
-		t.Fatalf("make cleanup license device-scoped: %v", err)
-	}
+	makeCleanupLicenseDeviceScoped(t, f, clean)
 	addCleanupDevice(t, f, clean, 1)
 	paid, _ := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "", nil)
 	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
@@ -495,12 +501,7 @@ func TestDeleteLicense(t *testing.T) {
 
 	lic, key := newCleanupLicense(t, f, plan.ID, model.StatusExpired, "删除测试", &past)
 	deviceID := addCleanupDevice(t, f, lic, 1)
-	if _, err := f.s.DB.NewUpdate().Model((*model.License)(nil)).
-		Set("activation_term_scope = ?", model.ActivationTermScopeDevice).
-		Where("id = ?", lic.ID).
-		Exec(f.ctx); err != nil {
-		t.Fatalf("make deleted license device-scoped: %v", err)
-	}
+	makeCleanupLicenseDeviceScoped(t, f, lic)
 
 	code, out := f.call(h.DeleteLicense, http.MethodDelete, "/admin/licenses/"+lic.ID,
 		`{"reason":"测试清理","confirm_key":"ignored"}`, nil, gin.Param{Key: "id", Value: lic.ID})
@@ -945,6 +946,10 @@ func TestCleanupLicensesAuditFailureRollsBack(t *testing.T) {
 		EXECUTE FUNCTION %s()`, fn, fn)); err != nil {
 		t.Fatal(err)
 	}
+	var auditsBefore int
+	if err := f.s.DB.NewRaw("SELECT COUNT(*) FROM audit_logs WHERE product_id = ?", f.prodA.ID).Scan(f.ctx, &auditsBefore); err != nil {
+		t.Fatalf("count audit rows before failed cleanup: %v", err)
+	}
 
 	body, _ := json.Marshal(map[string]any{
 		"product_id":      f.prodA.ID,
@@ -961,9 +966,9 @@ func TestCleanupLicensesAuditFailureRollsBack(t *testing.T) {
 	var licenses, seats, audits int
 	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM licenses WHERE id IN (?, ?)", first.ID, second.ID).Scan(f.ctx, &licenses)
 	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM device_seats WHERE license_id = ?", first.ID).Scan(f.ctx, &seats)
-	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM audit_logs WHERE (entity = ? AND entity_id IN (?, ?)) OR entity = ?",
-		model.AuditEntityLicense, first.ID, second.ID, model.AuditEntityLicenseCleanup).Scan(f.ctx, &audits)
-	if licenses != 2 || seats != 1 || audits != 0 {
-		t.Fatalf("failed bulk audit left partial state: licenses=%d seats=%d audits=%d", licenses, seats, audits)
+	_ = f.s.DB.NewRaw("SELECT COUNT(*) FROM audit_logs WHERE product_id = ?", f.prodA.ID).Scan(f.ctx, &audits)
+	if licenses != 2 || seats != 1 || audits != auditsBefore {
+		t.Fatalf("failed bulk audit left partial state: licenses=%d seats=%d audits_before=%d audits_after=%d",
+			licenses, seats, auditsBefore, audits)
 	}
 }
