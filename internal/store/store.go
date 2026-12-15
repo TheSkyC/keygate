@@ -1806,10 +1806,21 @@ func (s *Store) Audit(ctx context.Context, log *model.AuditLog) {
 		if entry.ProductID == "" {
 			entry.ProductID = s.ProductOfAudited(auditCtx, entry.Entity, entry.EntityID)
 		}
-		if _, err := s.DB.NewInsert().Model(&entry).Exec(auditCtx); err != nil {
+		if err := insertAuditIn(auditCtx, s.DB, &entry); err != nil {
 			slog.Error("audit log write failed", "entity", log.Entity, "entity_id", log.EntityID, "action", log.Action, "error", err)
 		}
 	}()
+}
+
+// insertAuditIn writes an audit row on the caller's database or transaction.
+// Destructive operations call it inside their transaction so a failed audit
+// rolls the deletion back instead of leaving an untraced change.
+func insertAuditIn(ctx context.Context, db bun.IDB, log *model.AuditLog) error {
+	if log.ID == "" {
+		log.ID = newID()
+	}
+	_, err := db.NewInsert().Model(log).Exec(ctx)
+	return err
 }
 
 // FindLicensesForGraceExpiry returns active/past_due licenses that have passed valid_until.
