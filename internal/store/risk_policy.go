@@ -16,6 +16,7 @@ import (
 var (
 	ErrRiskPolicyNotFound      = errors.New("risk policy not found")
 	ErrRiskLabelExists         = errors.New("risk IP label already exists")
+	ErrRiskLabelNotFound       = errors.New("risk IP label not found")
 	ErrRiskRestrictionExists   = errors.New("an active risk restriction already exists")
 	ErrRiskRestrictionNotFound = errors.New("risk restriction not found")
 	ErrRiskRestrictionInactive = errors.New("risk restriction is not active")
@@ -281,6 +282,15 @@ func (s *Store) ListActiveRiskIPLabels(ctx context.Context) ([]*model.RiskIPLabe
 	return out, err
 }
 
+func (s *Store) FindRiskIPLabel(ctx context.Context, id string) (*model.RiskIPLabel, error) {
+	var l model.RiskIPLabel
+	err := s.DB.NewSelect().Model(&l).Where("id = ?", id).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrRiskLabelNotFound
+	}
+	return &l, err
+}
+
 func (s *Store) CreateRiskIPLabel(ctx context.Context, l *model.RiskIPLabel) error {
 	if l.ID == "" {
 		l.ID = uuid.NewString()
@@ -416,6 +426,15 @@ func (s *Store) CreateRiskRestriction(ctx context.Context, r *model.RiskRestrict
 		_, err := tx.NewInsert().Model(r).Exec(ctx)
 		return err
 	})
+}
+
+func (s *Store) FindRiskRestriction(ctx context.Context, id string) (*model.RiskRestriction, error) {
+	var r model.RiskRestriction
+	err := s.DB.NewSelect().Model(&r).Where("id = ?", id).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrRiskRestrictionNotFound
+	}
+	return &r, err
 }
 
 // RevokeRiskRestriction revokes a currently active restriction.

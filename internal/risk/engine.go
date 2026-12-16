@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 )
 
 // MetricsByWindow is the normalized context for each window named by
@@ -30,6 +31,13 @@ func EvaluateRules(effective []EffectiveRule, windows MetricsByWindow, operation
 		context := make(map[string]any, len(metrics)+3)
 		for k, v := range metrics {
 			context[k] = v
+		}
+		if strings.HasPrefix(er.Rule.RuleKey, "custom.") {
+			if own, ok := metrics[er.Rule.RuleKey].(map[string]any); ok {
+				for k, v := range own {
+					context[k] = v
+				}
+			}
 		}
 		context["is_trusted_egress"] = trustedEgress
 		context["is_shared_network"] = sharedNetwork

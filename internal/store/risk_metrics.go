@@ -36,6 +36,7 @@ type RiskMetricQuery struct {
 	LicenseCreated time.Time
 	DeviceSeatMode bool
 	Windows        []string
+	RuleKeys       []string
 }
 
 type metricBucketKey struct {
@@ -602,14 +603,28 @@ func metricInt(v any) int {
 }
 
 func (s *Store) addCustomSignalMetrics(ctx context.Context, q RiskMetricQuery, windows []string, now time.Time, out risk.MetricsByWindow) error {
+	customKeys := make([]string, 0)
+	for _, key := range q.RuleKeys {
+		if strings.HasPrefix(key, "custom.") {
+			customKeys = append(customKeys, key)
+		}
+	}
+	if len(customKeys) == 0 || len(windows) == 0 {
+		return nil
+	}
 	minDuration := 7 * 24 * time.Hour
 	for _, w := range windows {
 		minDuration = min(minDuration, windowDuration(w))
 	}
 	since := now.Add(-minDuration)
-	query := `SELECT signal_type, value, severity, context, occurred_at FROM risk_signals
-		WHERE signal_type LIKE 'custom.%' AND occurred_at >= ?`
-	args := []any{since}
+	query := `SELECT signal_type, value, severity, context, occurred_at, product_id
+		FROM risk_signals
+		WHERE signal_type IN (?) AND occurred_at >= ?`
+	args := []any{bun.List(customKeys), since}
+	if q.ProductID != "" {
+		query += " AND product_id = ?"
+		args = append(args, q.ProductID)
+	}
 	subjectClauses := make([]string, 0, 3)
 	if q.LicenseID != "" {
 		subjectClauses = append(subjectClauses, "(license_id = ? AND ? <> '')")
@@ -626,7 +641,7 @@ func (s *Store) addCustomSignalMetrics(ctx context.Context, q RiskMetricQuery, w
 	if len(subjectClauses) == 0 {
 		return nil
 	}
-	query += " AND (" + strings.Join(subjectClauses, " OR ") + ") ORDER BY occurred_at DESC LIMIT 100"
+	query += " AND (" + strings.Join(subjectClauses, " OR ") + ") ORDER BY occurred_at DESC LIMIT 200"
 	var rows []struct {
 		SignalType string         `bun:"signal_type"`
 		Value      *float64       `bun:"value"`
@@ -637,23 +652,44 @@ func (s *Store) addCustomSignalMetrics(ctx context.Context, q RiskMetricQuery, w
 	if err := s.DB.NewRaw(query, args...).Scan(ctx, &rows); err != nil {
 		return err
 	}
+	byWindow := make(map[string]map[string]struct {
+		Value    *float64
+		Severity string
+	}, len(windows))
 	for _, w := range windows {
-		ws := now.Add(-windowDuration(w))
-		for _, r := range rows {
-			if r.OccurredAt.Before(ws) {
+		byWindow[w] = make(map[string]struct {
+			Value    *float64
+			Severity string
+		})
+	}
+	for _, r := range rows {
+		for _, w := range windows {
+			if r.OccurredAt.Before(now.Add(-windowDuration(w))) {
 				continue
 			}
-			if r.Value != nil {
-				out[w]["signal_value"] = *r.Value
+			if _, seen := byWindow[w][r.SignalType]; seen {
+				continue
 			}
-			out[w]["signal_severity"] = r.Severity
-			out[w][r.SignalType] = severityOrValue(r.Value, r.Severity)
-			for k, v := range r.Context {
-				if len(k) <= 40 {
-					out[w]["custom."+k] = v
-				}
+			byWindow[w][r.SignalType] = struct {
+				Value    *float64
+				Severity string
+			}{Value: r.Value, Severity: r.Severity}
+		}
+	}
+	for _, key := range customKeys {
+		for _, w := range windows {
+			row, ok := byWindow[w][key]
+			if !ok {
+				continue
 			}
-			break
+			metrics := map[string]any{"signal_severity": row.Severity}
+			if row.Value != nil {
+				metrics["signal_value"] = *row.Value
+			}
+			// Each custom rule receives its own named sub-context so
+			// unrelated custom signal types cannot overwrite the
+			// signal_value/signal_severity fields.
+			out[w][key] = metrics
 		}
 	}
 	return nil

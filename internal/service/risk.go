@@ -370,14 +370,16 @@ func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
 	}
 
 	windows := make([]string, 0, len(effective))
+	ruleKeys := make([]string, 0, len(effective))
 	for _, er := range effective {
 		windows = append(windows, er.Rule.Window)
+		ruleKeys = append(ruleKeys, er.Rule.RuleKey)
 	}
 	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
 		LicenseID: req.LicenseID, ProductID: req.ProductID, PlanID: req.PlanID,
 		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef,
 		LicenseCreated: req.LicenseCreated, DeviceSeatMode: req.DeviceSeatMode,
-		Windows: windows,
+		Windows: windows, RuleKeys: ruleKeys,
 	})
 	if err != nil {
 		riskEngineErrors.Inc()
@@ -639,6 +641,15 @@ func traceIDFromContext(ctx context.Context) string {
 	return uuid.NewString()
 }
 
+// RecheckLicense recomputes a license's derived risk state using the
+// configured score half-life. It never changes the license lifecycle.
+func (s *RiskService) RecheckLicense(ctx context.Context, licenseID string) (*model.LicenseRiskState, error) {
+	if s == nil || s.store == nil {
+		return nil, apperr.BadRequest("risk center is not configured")
+	}
+	return s.store.RecomputeLicenseRiskState(ctx, licenseID, s.halfLife)
+}
+
 // SimulateInput is an admin-only dry run. Supplying PolicyID simulates
 // that policy's active version; otherwise Rules/Mode are used directly.
 type SimulateInput struct {
@@ -774,13 +785,15 @@ func (s *RiskService) Simulate(ctx context.Context, in SimulateInput) (*Simulate
 		}
 	}
 	windows := make([]string, 0, len(effective))
+	ruleKeys := make([]string, 0, len(effective))
 	for _, er := range effective {
 		windows = append(windows, er.Rule.Window)
+		ruleKeys = append(ruleKeys, er.Rule.RuleKey)
 	}
 	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
 		LicenseID: in.LicenseID, ProductID: in.ProductID, PlanID: in.PlanID,
 		IPAddress: in.IPAddress, DeviceRef: in.DeviceRef, LicenseCreated: created,
-		DeviceSeatMode: seatMode, Windows: windows,
+		DeviceSeatMode: seatMode, Windows: windows, RuleKeys: ruleKeys,
 	})
 	if err != nil {
 		return nil, apperr.Internal(err)

@@ -659,6 +659,71 @@ func (s *Store) GetRiskIPProfile(ctx context.Context, rawIP string) (*model.Risk
 	return &p, nil
 }
 
+// GetRiskIPProfileForProduct returns the same IP view without exposing
+// aggregate counts from other products. A product-bound API key uses
+// this path, while interactive admins can use the global profile.
+func (s *Store) GetRiskIPProfileForProduct(ctx context.Context, rawIP, productID string) (*model.RiskIPProfile, error) {
+	ip, ok := ippolicy.Normalize(rawIP)
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	if productID == "" {
+		return s.GetRiskIPProfile(ctx, ip)
+	}
+	var p model.RiskIPProfile
+	err := s.DB.NewRaw(`SELECT s.ip_address,
+		MIN(s.first_seen_at) AS first_seen_at,
+		MAX(s.last_seen_at) AS last_seen_at,
+		COUNT(DISTINCT s.license_id)::int AS license_count,
+		COALESCE((SELECT COUNT(DISTINCT di.device_ref)::int FROM risk_device_ips di
+			WHERE di.ip_address = s.ip_address AND di.product_id = ?), 0) AS device_count,
+		COALESCE(SUM(s.use_count), 0)::bigint AS request_count,
+		COALESCE(SUM(s.blocked_count), 0)::bigint AS blocked_count,
+		COALESCE((SELECT MAX(e.score_delta)::int FROM risk_events e
+			WHERE e.ip_address = s.ip_address AND e.product_id = ?
+			  AND e.status IN ('open','acknowledged')
+			  AND e.last_seen_at >= now() - interval '7 days'), 0) AS risk_score
+		FROM license_ip_summary s
+		JOIN licenses l ON l.id = s.license_id
+		WHERE s.ip_address = ? AND l.product_id = ?
+		GROUP BY s.ip_address`, productID, productID, ip, productID).Scan(ctx, &p)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The IP may be present only in product device records (for
+		// example after a blocked request with no accepted summary row).
+		var fallback struct {
+			FirstSeenAt time.Time `bun:"first_seen_at"`
+			LastSeenAt  time.Time `bun:"last_seen_at"`
+			DeviceCount int       `bun:"device_count"`
+		}
+		ferr := s.DB.NewRaw(`SELECT MIN(first_seen_at) AS first_seen_at,
+			MAX(last_seen_at) AS last_seen_at,
+			COUNT(DISTINCT device_ref)::int AS device_count
+			FROM risk_device_ips WHERE product_id = ? AND ip_address = ?
+			HAVING COUNT(*) > 0`, productID, ip).Scan(ctx, &fallback)
+		if ferr != nil {
+			return nil, ferr
+		}
+		p = model.RiskIPProfile{IPAddress: ip, FirstSeenAt: fallback.FirstSeenAt, LastSeenAt: fallback.LastSeenAt,
+			DeviceCount: fallback.DeviceCount}
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Network classification is deployment-wide and contains no
+	// cross-product usage counts. Copy only that metadata.
+	var meta model.RiskIPProfile
+	if merr := s.DB.NewSelect().Model(&meta).Where("ip_address = ?", ip).Scan(ctx); merr == nil {
+		p.ASN, p.Organization, p.CountryCode, p.Region = meta.ASN, meta.Organization, meta.CountryCode, meta.Region
+		p.IsHosting, p.IsProxy, p.IsVPN, p.IsTor = meta.IsHosting, meta.IsProxy, meta.IsVPN, meta.IsTor
+		p.IsSharedNetwork, p.IsTrustedEgress = meta.IsSharedNetwork, meta.IsTrustedEgress
+		p.ClassificationSource, p.EnrichedAt, p.EnrichmentExpiresAt = meta.ClassificationSource, meta.EnrichedAt, meta.EnrichmentExpiresAt
+		p.Note = meta.Note
+	}
+	p.RiskState = risk.ScoreState(p.RiskScore)
+	return &p, nil
+}
+
 func (s *Store) ListRiskIPLicenses(ctx context.Context, rawIP, productID string) ([]RiskIPLicense, error) {
 	ip, ok := ippolicy.Normalize(rawIP)
 	if !ok {
@@ -736,14 +801,25 @@ func (s *Store) ListRiskDeviceLicenses(ctx context.Context, productID, ref strin
 }
 
 func (s *Store) ListRiskDeviceIPs(ctx context.Context, productID, ref string) ([]model.RiskIPProfile, error) {
-	var ips []model.RiskIPProfile
-	err := s.DB.NewRaw(`SELECT p.* FROM risk_ip_profiles p
-		WHERE EXISTS (SELECT 1 FROM risk_device_ips di
-			WHERE di.product_id = ? AND di.device_ref = ? AND di.ip_address = p.ip_address)
-		ORDER BY (SELECT max(last_seen_at) FROM risk_device_ips di
-			WHERE di.product_id = ? AND di.device_ref = ? AND di.ip_address = p.ip_address) DESC
-		LIMIT 100`, productID, ref, productID, ref).Scan(ctx, &ips)
-	return ips, err
+	var addresses []string
+	if err := s.DB.NewRaw(`SELECT ip_address FROM risk_device_ips
+		WHERE product_id = ? AND device_ref = ?
+		GROUP BY ip_address ORDER BY MAX(last_seen_at) DESC, ip_address ASC LIMIT 100`,
+		productID, ref).Scan(ctx, &addresses); err != nil {
+		return nil, err
+	}
+	ips := make([]model.RiskIPProfile, 0, len(addresses))
+	for _, ip := range addresses {
+		p, err := s.GetRiskIPProfileForProduct(ctx, ip, productID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ips = append(ips, *p)
+	}
+	return ips, nil
 }
 
 // ─── Overview ───
@@ -858,15 +934,30 @@ func (s *Store) RiskOverview(ctx context.Context, productID string) (*RiskOvervi
 		ORDER BY rs.risk_score DESC, rs.open_events DESC, l.id ASC LIMIT 10`, productArgs...).Scan(ctx, &out.TopLicenses); err != nil {
 		return nil, err
 	}
-	ipFilter, ipArgs := "", []any{}
-	if productID != "" {
-		ipFilter = ` AND EXISTS (SELECT 1 FROM license_ip_summary s JOIN licenses l ON l.id = s.license_id
-			WHERE s.ip_address = risk_ip_profiles.ip_address AND l.product_id = ?)`
-		ipArgs = []any{productID}
-	}
-	if err := s.DB.NewRaw(`SELECT * FROM risk_ip_profiles WHERE true`+ipFilter+`
-		ORDER BY blocked_count DESC, request_count DESC, license_count DESC, ip_address ASC LIMIT 10`, ipArgs...).Scan(ctx, &out.TopIPs); err != nil {
-		return nil, err
+	if productID == "" {
+		if err := s.DB.NewRaw(`SELECT * FROM risk_ip_profiles
+			ORDER BY blocked_count DESC, request_count DESC, license_count DESC, ip_address ASC LIMIT 10`).Scan(ctx, &out.TopIPs); err != nil {
+			return nil, err
+		}
+	} else {
+		var addresses []string
+		if err := s.DB.NewRaw(`SELECT s.ip_address FROM license_ip_summary s
+			JOIN licenses l ON l.id = s.license_id WHERE l.product_id = ?
+			GROUP BY s.ip_address
+			ORDER BY SUM(s.blocked_count) DESC, SUM(s.use_count) DESC,
+			         COUNT(DISTINCT s.license_id) DESC, s.ip_address ASC LIMIT 10`, productID).Scan(ctx, &addresses); err != nil {
+			return nil, err
+		}
+		for _, ip := range addresses {
+			p, err := s.GetRiskIPProfileForProduct(ctx, ip, productID)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			out.TopIPs = append(out.TopIPs, p)
+		}
 	}
 	if err := s.DB.NewRaw(`SELECT rule_key, COUNT(*) AS count FROM risk_events WHERE true`+eventFilter+`
 		GROUP BY rule_key ORDER BY count DESC, rule_key ASC LIMIT 10`, eventArgs...).Scan(ctx, &out.TopRules); err != nil {
