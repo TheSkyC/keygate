@@ -3448,7 +3448,9 @@ paths:
 
         Paginated (default 50, max 200). Sortable by `created_at`
         (default, newest first), `valid_until` (soonest first),
-        `email`, `status`, `product` and `plan`. Items carry no license
+        `email`, `status`, `product` and `plan`. Email sorting is
+        case-insensitive; a license with no email (`email: ""`) sorts
+        last in both directions. Items carry no license
         key; `license_key_hints` maps each license id to the last four
         characters of its key, and `license_key_prefixes` to the key's
         prefix (left out for a key imported from another system).
@@ -3552,8 +3554,13 @@ paths:
         which needs maintenance features switched on and the product's
         feeds gated (409 otherwise).
 
-        The key is emailed to the customer (best effort; a mail failure
-        does not fail the call) and returned in this response only, with
+        `email` is optional. When omitted, null, or blank, the license is
+        stored with `email: ""`; it remains usable for activation,
+        verification, IP policy, seats, webhooks and SDK calls, but no
+        delivery or notification mail is sent and it does not link to a
+        customer portal account. A non-empty email is trimmed, validated,
+        and emailed the key (best effort; a mail failure does not fail the
+        call). The key is returned in this response only, with
         `Cache-Control: no-store`. `license.created` fires.
       x-required-scopes: [admin, "licenses:write"]
       security:
@@ -3565,11 +3572,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [product_id, plan_id, email]
+              required: [product_id, plan_id]
               properties:
                 product_id: { type: string, format: uuid }
                 plan_id: { type: string, format: uuid }
-                email: { type: string, format: email, maxLength: 254 }
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Optional bare address; empty, blank, or null stores `""` and skips email delivery and portal linking.
                 notes: { type: string }
                 external_customer_id:
                   type: string
@@ -3665,8 +3676,12 @@ paths:
 
         Creates up to 500 licenses in one transaction. Any conflict or write
         failure rolls the whole batch back. Batch creation does not send email.
-        Random email addresses use `email_domain`; the first version supports
-        only `email_mode: random`.
+        `email_mode` accepts `none` and `random`: `none` stores `""` on every
+        license and forbids `email_domain`, while `random` requires a valid
+        `email_domain` and generates placeholder addresses such as
+        `kg-abc123@domain`. If `email_mode` is omitted, a non-empty
+        `email_domain` keeps the legacy `random` behavior and otherwise mode
+        `none` is used.
 
         `key_mode: random` keeps the product-prefix behavior. `exact` requires
         `key_value` and `count: 1`. `template` requires `key_template` and
@@ -3693,7 +3708,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [product_id, plan_id, count, email_domain]
+              required: [product_id, plan_id, count]
               properties:
                 product_id: { type: string, format: uuid }
                 plan_id: { type: string, format: uuid }
@@ -3712,11 +3727,15 @@ paths:
                   description: Required for template mode.
                 email_mode:
                   type: string
-                  enum: [random]
-                  default: random
+                  enum: [none, random]
+                  description: |
+                    `none` saves an empty email on every license. `random`
+                    requires `email_domain` and generates `kg-*@domain`
+                    placeholders. If omitted, `random` is inferred when
+                    `email_domain` is non-empty; otherwise `none`.
                 email_domain:
                   type: string
-                  description: Domain used for generated `kg-*` addresses.
+                  description: Domain used for generated `kg-*` addresses; required for `random`, forbidden for `none`.
                 notes: { type: string }
                 external_customer_id: { type: string, maxLength: 256 }
                 external_workspace_id: { type: string, maxLength: 256 }
@@ -3771,8 +3790,9 @@ paths:
                                 license_key: { type: string }
         "400":
           description: |
-            `BAD_REQUEST`: invalid count, custom-key fields, email domain,
-            `valid_until`, or a request to send email.
+            `BAD_REQUEST`: invalid count, custom-key fields, `email_mode` /
+            `email_domain` combination, email domain, `valid_until`, or a
+            request to send email.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401":
           $ref: "#/components/responses/AdminUnauthorized"
@@ -4240,6 +4260,75 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /admin/licenses/{id}/email:
+    patch:
+      tags: [Admin Licenses]
+      summary: Fill an empty license email
+      description: |
+        Requires the `admin` or `licenses:write` scope; a bound key only
+        for its product's licenses. Only a license whose current email is
+        empty (`""`) can be filled. Existing addresses are immutable here
+        and answer `409 EMAIL_ALREADY_SET`. The address is trimmed and must
+        be a valid bare email. Success writes an `email_filled` audit entry
+        (without the license key) and returns the refreshed license detail;
+        it does not send email automatically. Use
+        `POST /admin/licenses/{id}/resend-email` afterward.
+      x-required-scopes: [admin, "licenses:write"]
+      security:
+        - BearerAuth: []
+        - CookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Bare address to store; surrounding whitespace is trimmed and blank is rejected.
+            example:
+              email: customer@example.com
+      responses:
+        "200":
+          description: Updated license detail, with the same fields as GET /admin/licenses/{id}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/License"
+                      - type: object
+                        properties:
+                          license_key_hint: { type: string, description: Last four characters of the key }
+                          license_key_prefix: { type: string, description: Prefix the key was issued with }
+                          key_usable: { type: boolean }
+                          key_unusable_reason: { type: string }
+                          cleanup:
+                            $ref: "#/components/schemas/LicenseCleanupAssessment"
+        "400":
+          description: "`BAD_REQUEST`: missing, blank, or invalid email"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          $ref: "#/components/responses/AdminLicenseNotFound"
+        "409":
+          description: "`EMAIL_ALREADY_SET`: the license already has an email address"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /admin/licenses/{id}/resend-email:
     post:
       tags: [Admin Licenses]
@@ -4248,8 +4337,9 @@ paths:
         Requires the `admin` or `licenses:write` scope; a bound key only
         for its product's licenses. Queues the license email to the
         address on the license (never one from the request); queued mail
-        is retried with backoff. Only a key that works now is sent. Each
-        send is written to the audit log. No request body.
+        is retried with backoff. A license with no email answers
+        `409 NO_EMAIL`. Only a key that works now is sent. Each send is
+        written to the audit log. No request body.
       x-required-scopes: [admin, "licenses:write"]
       security:
         - BearerAuth: []
@@ -8470,7 +8560,9 @@ components:
         product_id: { type: string, format: uuid }
         plan_id: { type: string, format: uuid }
         user_id: { type: string, format: uuid }
-        email: { type: string }
+        email:
+          type: string
+          description: Bare owner/contact address; `""` when the license has no email.
         status: { $ref: "#/components/schemas/LicenseStatus" }
         activation_term_minutes:
           type: integer

@@ -106,6 +106,40 @@ INVALID_ORDER`.
 Every other list has a fixed order and **ignores `sort` and `order`
 silently**. Do not write one sorting helper and point it at every list.
 
+For `GET /admin/licenses?sort=email`, comparison is case-insensitive
+and an empty email (`""`) is treated as absent: it sorts **last** for
+both `asc` and `desc`, matching the list UI.
+
+## License email
+
+A license does not require an email address. Email is contact and
+customer-portal ownership information, not part of the license identity.
+
+- Storage and payloads: `licenses.email` remains `NOT NULL`; no email is
+  stored as the empty string `""`, never `NULL`. API responses keep the
+  `email` field and return `""`.
+- Creation: `POST /admin/licenses` accepts an omitted `email` (also
+  `null`, `""`, or whitespace) and stores `""`; a non-empty address is
+  trimmed and must be valid. `POST /admin/licenses/batch` uses
+  `email_mode: none` (all empty,
+  `email_domain` forbidden) or `email_mode: random` (valid
+  `email_domain` required, generated `kg-*@domain` placeholders). Omitting
+  `email_mode` infers `random` when a domain is present and `none`
+  otherwise for compatibility.
+- Without email: activation, verification, SDK calls, usage, IP policy,
+  device seats, downloads and webhooks continue to work. Webhooks keep
+  the `email` field with value `""`. Delivery and automatic notification
+  mail is skipped and no `email_queue` row with an empty `to_addr` is
+  written. Portal ownership cannot match a signed-in customer because
+  customer accounts always have a non-empty email.
+- Backfill: `PATCH /admin/licenses/{id}/email` fills only an empty email.
+  The request requires a non-empty valid bare address, success returns
+  the refreshed admin license detail and writes an `email_filled` audit
+  entry, and it does not send mail automatically. `POST
+  /admin/licenses/{id}/resend-email` is the separate explicit send path.
+  An existing email cannot be changed or cleared here and answers `409
+  EMAIL_ALREADY_SET`.
+
 ## Authentication
 
 - `/license/*` and the public feeds need no API key: the `license_key`
