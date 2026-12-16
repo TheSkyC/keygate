@@ -3,6 +3,7 @@ import { ProductSelect } from "@/components/product-select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useI18n } from "@/i18n"
 import { RiskCasesTab } from "./cases"
+import { RiskEmergencyTab } from "./emergency"
 import { RiskEventsTab } from "./events"
 import { RiskGuardrailsTab } from "./guardrails"
 import { RiskNetworkTab } from "./network"
@@ -37,6 +38,7 @@ export default function RiskCenterPage() {
           <TabsTrigger value="cases">{t("risk.tab.cases")}</TabsTrigger>
           <TabsTrigger value="policies">{t("risk.tab.policies")}</TabsTrigger>
           <TabsTrigger value="guardrails">{t("risk.tab.guardrails")}</TabsTrigger>
+          <TabsTrigger value="emergency">{t("risk.tab.emergency")}</TabsTrigger>
           <TabsTrigger value="network">{t("risk.tab.network")}</TabsTrigger>
           <TabsTrigger value="profiles">{t("risk.tab.profiles")}</TabsTrigger>
         </TabsList>
@@ -54,6 +56,9 @@ export default function RiskCenterPage() {
         </TabsContent>
         <TabsContent value="guardrails" className="mt-4">
           <RiskGuardrailsTab productId={productId} />
+        </TabsContent>
+        <TabsContent value="emergency" className="mt-4">
+          <RiskEmergencyTab />
         </TabsContent>
         <TabsContent value="network" className="mt-4">
           <RiskNetworkTab productId={productId} />

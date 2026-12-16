@@ -62,6 +62,12 @@ import {
 } from "./shared"
 
 type ConditionDraft = { id: string; field: string; op: string; value: string }
+type EscalationTierDraft = {
+  id: string
+  at: string
+  actions: RiskRuleAction[]
+  duration: string
+}
 type RuleDraft = {
   id: string
   rule_key: string
@@ -75,6 +81,9 @@ type RuleDraft = {
   dedupe_window: string
   cooldown: string
   trusted_egress_exempt: boolean
+  escalation_enabled: boolean
+  escalation_reset_after: string
+  escalation_tiers: EscalationTierDraft[]
 }
 
 function customDefinition(key: string): RiskRuleDefinition {
@@ -171,6 +180,14 @@ function rulesToDrafts(rules: RiskRule[]): RuleDraft[] {
       dedupe_window: rule.dedupe_window || "",
       cooldown: rule.cooldown || "",
       trusted_egress_exempt: !!rule.trusted_egress_exempt,
+      escalation_enabled: !!rule.escalation?.enabled,
+      escalation_reset_after: rule.escalation?.reset_after || "24h",
+      escalation_tiers: (rule.escalation?.tiers || []).map((tier) => ({
+        id: nextDraftId("tier"),
+        at: String(tier.at),
+        actions: tier.actions?.length ? tier.actions : ["notify"],
+        duration: tier.duration || rule.cooldown || "",
+      })),
     }
   })
 }
@@ -188,6 +205,13 @@ function draftsToRules(drafts: RuleDraft[]): RiskRule[] {
         value: conditionValue(condition.field, condition.op, condition.value),
       }))
     const ruleKey = rule.rule_key.trim()
+    const tiers = rule.escalation_tiers
+      .filter((tier) => tier.actions.length > 0)
+      .map((tier) => ({
+        at: Number(tier.at) || 1,
+        actions: tier.actions,
+        duration: tier.duration.trim() || undefined,
+      }))
     return {
       rule_key: ruleKey,
       ...(ruleKey.startsWith("custom.") ? { subject: rule.subject } : {}),
@@ -200,6 +224,15 @@ function draftsToRules(drafts: RuleDraft[]): RiskRule[] {
       dedupe_window: rule.dedupe_window.trim() || undefined,
       cooldown: rule.cooldown.trim() || undefined,
       trusted_egress_exempt: rule.trusted_egress_exempt,
+      ...(rule.escalation_enabled && tiers.length > 0
+        ? {
+            escalation: {
+              enabled: true,
+              reset_after: rule.escalation_reset_after.trim() || undefined,
+              tiers,
+            },
+          }
+        : {}),
     }
   })
 }
@@ -220,6 +253,9 @@ function newRuleDraft(catalog: RiskCatalog | undefined): RuleDraft {
     dedupe_window: "",
     cooldown: "",
     trusted_egress_exempt: false,
+    escalation_enabled: false,
+    escalation_reset_after: "24h",
+    escalation_tiers: [{ id: nextDraftId("tier"), at: "1", actions: ["notify"], duration: "30m" }],
   }
 }
 
@@ -527,6 +563,58 @@ function RuleEditorCard({
     })
   }
 
+  const updateTier = (index: number, next: EscalationTierDraft) => {
+    onChange({
+      ...draft,
+      escalation_tiers: draft.escalation_tiers.map((tier, i) => (i === index ? next : tier)),
+    })
+  }
+
+  const toggleTierAction = (index: number, action: RiskRuleAction) => {
+    const tier = draft.escalation_tiers[index]
+    updateTier(index, {
+      ...tier,
+      actions: tier.actions.includes(action)
+        ? tier.actions.filter((value) => value !== action)
+        : [...tier.actions, action],
+    })
+  }
+
+  const addEscalationTier = () => {
+    const last = draft.escalation_tiers[draft.escalation_tiers.length - 1]
+    const nextAt = Math.min(1_000_000, Math.max(1, Number(last?.at) || 1) + 1)
+    onChange({
+      ...draft,
+      escalation_tiers: [
+        ...draft.escalation_tiers,
+        {
+          id: nextDraftId("tier"),
+          at: String(nextAt),
+          actions: ["notify"],
+          duration: draft.cooldown || "30m",
+        },
+      ],
+    })
+  }
+
+  const toggleEscalation = (enabled: boolean) => {
+    onChange({
+      ...draft,
+      escalation_enabled: enabled,
+      escalation_tiers:
+        enabled && draft.escalation_tiers.length === 0
+          ? [
+              {
+                id: nextDraftId("tier"),
+                at: "1",
+                actions: draft.actions.length ? draft.actions : ["notify"],
+                duration: draft.cooldown || "30m",
+              },
+            ]
+          : draft.escalation_tiers,
+    })
+  }
+
   return (
     <div className="rounded-lg border p-4">
       <div className="flex flex-wrap items-start gap-3">
@@ -772,6 +860,99 @@ function RuleEditorCard({
                 placeholder="30m"
               />
             </div>
+          </div>
+
+          <div className="mt-4 rounded-md border bg-muted/20 p-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={draft.escalation_enabled}
+                  onChange={(e) => toggleEscalation(e.target.checked)}
+                  className="mt-0.5 h-4 w-4"
+                />
+                <span>
+                  <span className="font-medium">{t("risk.escalation")}</span>
+                  <span className="block text-xs text-muted-foreground">{t("risk.escalationHint")}</span>
+                </span>
+              </label>
+              {draft.escalation_enabled && (
+                <div className="w-36 space-y-1">
+                  <Label>{t("risk.escalationResetAfter")}</Label>
+                  <Input
+                    value={draft.escalation_reset_after}
+                    onChange={(e) => onChange({ ...draft, escalation_reset_after: e.target.value })}
+                    placeholder="24h"
+                  />
+                </div>
+              )}
+            </div>
+
+            {draft.escalation_enabled && (
+              <div className="mt-3 space-y-3">
+                {draft.escalation_tiers.map((tier, tierIndex) => (
+                  <div key={tier.id} className="rounded-md border bg-background p-3">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="w-28 space-y-1">
+                        <Label>{t("risk.tierAt")}</Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={1_000_000}
+                          value={tier.at}
+                          disabled={tierIndex === 0}
+                          onChange={(e) => updateTier(tierIndex, { ...tier, at: e.target.value })}
+                        />
+                      </div>
+                      <div className="w-32 space-y-1">
+                        <Label>{t("risk.tierDuration")}</Label>
+                        <Input
+                          value={tier.duration}
+                          onChange={(e) => updateTier(tierIndex, { ...tier, duration: e.target.value })}
+                          placeholder="30m"
+                        />
+                      </div>
+                      <div className="ml-auto">
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          disabled={draft.escalation_tiers.length <= 1}
+                          title={t("risk.removeTier")}
+                          onClick={() =>
+                            onChange({
+                              ...draft,
+                              escalation_tiers: draft.escalation_tiers.filter((_, i) => i !== tierIndex),
+                            })
+                          }
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="mt-2">
+                      <Label>{t("risk.tierActions")}</Label>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {RISK_RULE_ACTIONS.map((action) => (
+                          <Button
+                            key={action}
+                            type="button"
+                            size="sm"
+                            variant={tier.actions.includes(action) ? "default" : "outline"}
+                            onClick={() => toggleTierAction(tierIndex, action)}
+                          >
+                            {label(t, "action", action)}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <Button type="button" size="sm" variant="outline" onClick={addEscalationTier}>
+                  <Plus className="h-3.5 w-3.5" /> {t("risk.addTier")}
+                </Button>
+              </div>
+            )}
           </div>
         </>
       )}

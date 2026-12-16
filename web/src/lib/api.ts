@@ -765,6 +765,20 @@ export const admin = {
   resetRiskEscalation: (data: RiskEscalationResetInput) =>
     post<{ reset: boolean; restriction_revoked: boolean }>("/admin/risk/escalations/reset", data),
 
+  listEmergencySwitches: (params?: {
+    operation?: string
+    active_only?: "true" | "false"
+    limit?: number
+    offset?: number
+  }) =>
+    get<Paged<{ switches: EmergencySwitch[]; operations: string[] }>>(
+      `/admin/risk/emergency-switches?${listQuery(params)}`,
+    ),
+  activateEmergencySwitch: (data: { operation: string; reason: string; duration_minutes: number; confirm: true }) =>
+    post<EmergencySwitch>("/admin/risk/emergency-switches", data),
+  revokeEmergencySwitch: (id: string, reason: string) =>
+    post<EmergencySwitch>(`/admin/risk/emergency-switches/${encodeURIComponent(id)}/revoke`, { reason }),
+
   getRiskIPProfile: (ip: string, productId?: string) =>
     get<RiskIPProfileDetail>(`/admin/risk/ips/${encodeURIComponent(ip)}?${listQuery({ product_id: productId })}`),
   getRiskDeviceProfile: (ref: string, productId: string) =>
@@ -1343,6 +1357,18 @@ export interface RiskCondition {
   value?: unknown
 }
 
+export interface RiskEscalationTier {
+  at: number
+  actions: RiskRuleAction[]
+  duration?: string
+}
+
+export interface RiskEscalation {
+  enabled: boolean
+  reset_after?: string
+  tiers?: RiskEscalationTier[]
+}
+
 export interface RiskRule {
   rule_key: string
   enabled?: boolean
@@ -1355,6 +1381,7 @@ export interface RiskRule {
   dedupe_window?: string
   cooldown?: string
   trusted_egress_exempt?: boolean
+  escalation?: RiskEscalation
 }
 
 export interface RiskRuleDefinition {
@@ -1552,6 +1579,21 @@ export interface RiskEscalationResetInput {
   operation: string
   reason: string
   revoke_restriction: boolean
+}
+
+export interface EmergencySwitch {
+  id: string
+  operation: string
+  reason: string
+  starts_at: string
+  expires_at: string
+  created_by?: string
+  revoked_by?: string
+  revoked_at?: string
+  revoked_reason?: string
+  created_at: string
+  updated_at: string
+  status: "scheduled" | "active" | "expired" | "revoked"
 }
 
 export interface RiskEscalationSummary {
