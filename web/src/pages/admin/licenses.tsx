@@ -67,6 +67,7 @@ import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { type TranslationKeys, useI18n } from "@/i18n"
 import {
+  type AdminLicenseDetail,
   type AdminSeat,
   admin,
   type DeviceSeat,
@@ -139,9 +140,13 @@ function validEmailDomain(value: string): boolean {
   )
 }
 
-function defaultEmailDomain(): string {
-  const host = window.location.hostname.toLowerCase()
-  return host && host !== "localhost" && host !== "127.0.0.1" && validEmailDomain(host) ? host : "example.com"
+function validEmailAddress(value: string): boolean {
+  const email = value.trim()
+  if (email.length === 0 || email.length > 254 || /\s/.test(email)) return false
+  const parts = email.split("@")
+  if (parts.length !== 2 || parts[0] === "" || parts[1] === "") return false
+  const domain = parts[1]
+  return !domain.startsWith(".") && !domain.endsWith(".") && !domain.includes("..")
 }
 
 function templateProblem(template: string, count: number): "empty" | "format" | "unique" | null {
@@ -682,7 +687,7 @@ function CreateLicenseDialog({
   const { t } = useI18n()
   const [productId, setProductId] = useState(products[0]?.id || "")
   const [email, setEmail] = useState("")
-  const [emailDomain, setEmailDomain] = useState(defaultEmailDomain)
+  const [emailDomain, setEmailDomain] = useState("")
   const [countText, setCountText] = useState("1")
   const [notes, setNotes] = useState("")
   const [planId, setPlanId] = useState("")
@@ -699,10 +704,13 @@ function CreateLicenseDialog({
   const countValid = Number.isInteger(count) && count >= 1 && count <= 500
   const isBatch = countValid && count > 1
   const normalizedTemplate = normalizeLicenseKey(keyTemplate)
+  const normalizedEmailDomain = normalizeEmailDomain(emailDomain)
   const templateIssue = keyMode === "template" ? templateProblem(keyTemplate, countValid ? count : 1) : null
   const fixedKeyValid = keyMode !== "exact" || validLicenseKey(fixedKey)
   const templateValid = keyMode !== "template" || templateIssue === null
-  const emailValid = isBatch ? validEmailDomain(emailDomain) : email.trim().length > 0
+  const emailValid = isBatch
+    ? normalizedEmailDomain === "" || validEmailDomain(normalizedEmailDomain)
+    : email.trim() === "" || validEmailAddress(email)
   const fixedBatchBlocked = isBatch && keyMode === "exact"
   const lowEntropyKey = keyMode === "exact" && validLicenseKey(fixedKey) && normalizeLicenseKey(fixedKey).length < 16
   const preview = keyMode === "template" ? previewKeyTemplate(normalizedTemplate, countValid ? count : 1) : []
@@ -755,8 +763,8 @@ function CreateLicenseDialog({
                 ...common,
                 count,
                 key_mode: keyMode,
-                email_mode: "random",
-                email_domain: normalizeEmailDomain(emailDomain),
+                email_mode: normalizedEmailDomain ? "random" : "none",
+                email_domain: normalizedEmailDomain || undefined,
                 send_email: false,
               }
               if (keyMode === "exact") data.key_value = normalizeLicenseKey(fixedKey)
@@ -900,20 +908,32 @@ function CreateLicenseDialog({
               </div>
             )}
             <div className="space-y-2">
-              <Label>{isBatch ? t("licenses.emailDomain") : t("common.email")}</Label>
+              <Label>{isBatch ? t("licenses.emailDomain") : t("licenses.emailOptional")}</Label>
               {isBatch ? (
                 <>
                   <Input
                     value={emailDomain}
                     onChange={(e) => setEmailDomain(e.target.value)}
                     placeholder="example.com"
-                    required
                   />
                   <p className="text-xs text-muted-foreground">{t("licenses.emailDomainHint")}</p>
-                  {!emailValid && <p className="text-xs text-destructive">{t("licenses.invalidEmailDomain")}</p>}
+                  {normalizedEmailDomain !== "" && !emailValid && (
+                    <p className="text-xs text-destructive">{t("licenses.invalidEmailDomain")}</p>
+                  )}
                 </>
               ) : (
-                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+                <>
+                  <Input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="customer@example.com"
+                  />
+                  <p className="text-xs text-muted-foreground">{t("licenses.emailOptionalHint")}</p>
+                  {email.trim() !== "" && !emailValid && (
+                    <p className="text-xs text-destructive">{t("licenses.invalidEmail")}</p>
+                  )}
+                </>
               )}
             </div>
             <div className="space-y-2">
@@ -1063,7 +1083,7 @@ function BatchResultDialog({ result, onClose }: { result: LicenseBatchResult; on
                   <td className="px-3 py-2">
                     <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5">{license.license_key}</code>
                   </td>
-                  <td className="px-3 py-2 text-muted-foreground">{license.email}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{license.email || t("licenses.noEmail")}</td>
                 </tr>
               ))}
             </tbody>
@@ -1107,6 +1127,7 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
   })
   const [copied, setCopied] = useState(false)
   const [changingPlan, setChangingPlan] = useState(false)
+  const [fillingEmail, setFillingEmail] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   // null = not editing; "" = editing with empty value (perpetual)
   const [editingValidUntil, setEditingValidUntil] = useState<string | null>(null)
@@ -1125,6 +1146,30 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
     // way rather than claiming it has arrived.
     onSuccess: (r) => showToast(t("toast.licenseEmailQueued", { email: r.email }), "success"),
     onError: (e: Error) => showToast(e.message, "error"),
+  })
+  const fillEmailMut = useMutation({
+    mutationFn: (email: string) => admin.setLicenseEmail(id, email),
+    onSuccess: (updated) => {
+      // The PATCH returns the refreshed detail. Put it straight in the
+      // cache, then revalidate so other tabs and list rows agree.
+      qc.setQueryData<AdminLicenseDetail>(["admin", "license", id], updated)
+      qc.invalidateQueries({ queryKey: ["admin", "license", id] })
+      qc.invalidateQueries({ queryKey: ["admin", "licenses"] })
+      setFillingEmail(false)
+      showToast(t("licenses.emailFilled"), "success")
+    },
+    onError: (e: Error) => {
+      if (errorCode(e) === "EMAIL_ALREADY_SET") {
+        // Another request or tab filled it first. Show the refreshed
+        // address rather than leaving the stale empty form open.
+        qc.invalidateQueries({ queryKey: ["admin", "license", id] })
+        qc.invalidateQueries({ queryKey: ["admin", "licenses"] })
+        setFillingEmail(false)
+        showToast(t("licenses.emailAlreadySet"), "error")
+        return
+      }
+      showToast(e.message, "error")
+    },
   })
   const suspendMut = useMutation({
     mutationFn: () => admin.suspendLicense(id),
@@ -1275,7 +1320,7 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
       <DialogContent className="flex h-[85vh] max-w-4xl flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{t("licenses.detail")}</DialogTitle>
-          <DialogDescription>{lic?.email}</DialogDescription>
+          <DialogDescription>{lic ? lic.email || t("licenses.emailNotSet") : ""}</DialogDescription>
           {lic && <CopyableId id={lic.id} />}
         </DialogHeader>
         {error && !lic ? (
@@ -1357,6 +1402,24 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
                     <Badge className={`mt-1 ${statusColor(lic.status)}`}>
                       {t(`status.${lic.status}` as TranslationKeys)}
                     </Badge>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">{t("common.email")}</p>
+                    {lic.email ? (
+                      <p className="mt-1 font-medium break-all">{lic.email}</p>
+                    ) : (
+                      <div className="mt-1 flex items-center gap-2">
+                        <span className="text-muted-foreground">{t("licenses.emailNotSet")}</span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-xs"
+                          onClick={() => setFillingEmail(true)}
+                        >
+                          {t("licenses.fillEmail")}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <p className="text-muted-foreground">{t("common.product")}</p>
@@ -1901,6 +1964,13 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             loading={keyChangeMut.isPending}
           />
         )}
+        {fillingEmail && lic && !lic.email && (
+          <FillLicenseEmailDialog
+            onClose={() => setFillingEmail(false)}
+            onSubmit={(email) => fillEmailMut.mutate(email)}
+            loading={fillEmailMut.isPending}
+          />
+        )}
         <AlertDialog open={!!confirmDeactivation} onOpenChange={() => setConfirmDeactivation(null)}>
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -1930,6 +2000,62 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             }}
           />
         )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function FillLicenseEmailDialog({
+  onClose,
+  onSubmit,
+  loading,
+}: {
+  onClose: () => void
+  onSubmit: (email: string) => void
+  loading: boolean
+}) {
+  const { t } = useI18n()
+  const [email, setEmail] = useState("")
+  const trimmed = email.trim()
+  const valid = validEmailAddress(trimmed)
+
+  return (
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("licenses.fillEmailTitle")}</DialogTitle>
+          <DialogDescription>{t("licenses.fillEmailDesc")}</DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (loading || !valid) return
+            onSubmit(trimmed)
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-2">
+            <Label htmlFor="fill-license-email">{t("common.email")}</Label>
+            <Input
+              id="fill-license-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="customer@example.com"
+              autoFocus
+            />
+            {trimmed !== "" && !valid && <p className="text-xs text-destructive">{t("licenses.invalidEmail")}</p>}
+            <p className="text-xs text-muted-foreground">{t("licenses.fillEmailHint")}</p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={loading || !valid}>
+              {loading ? t("common.loading") : t("licenses.fillEmailAction")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

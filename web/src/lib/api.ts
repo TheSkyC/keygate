@@ -458,16 +458,10 @@ export const admin = {
   },
   // The licence keeps its own shape; only the key is gone, replaced by
   // a last-four hint and the key's prefix.
-  getLicense: (id: string) =>
-    get<
-      License & {
-        license_key_hint: string
-        license_key_prefix: string
-        key_usable: boolean
-        key_unusable_reason?: string
-        cleanup: LicenseCleanupAssessment
-      }
-    >(`/admin/licenses/${id}`),
+  getLicense: (id: string) => get<AdminLicenseDetail>(`/admin/licenses/${id}`),
+  // Only an empty email can be filled. Existing addresses are immutable
+  // through this endpoint; a conflict answers EMAIL_ALREADY_SET.
+  setLicenseEmail: (id: string, email: string) => patch<AdminLicenseDetail>(`/admin/licenses/${id}/email`, { email }),
   // The key is never in a list or detail payload — one explicit
   // request per key, audited server-side.
   revealLicenseKey: (id: string) => get<{ license_key: string }>(`/admin/licenses/${id}/key`),
@@ -484,7 +478,7 @@ export const admin = {
   createLicense: (data: {
     product_id: string
     plan_id: string
-    email: string
+    email?: string
     notes?: string
     external_customer_id?: string
     external_workspace_id?: string
@@ -1027,6 +1021,16 @@ export interface License {
   addons?: LicenseAddon[]
 }
 
+// The admin detail payload carries the licence plus the key hint and
+// computed fields that the list/detail UI renders alongside it.
+export interface AdminLicenseDetail extends License {
+  license_key_hint: string
+  license_key_prefix: string
+  key_usable: boolean
+  key_unusable_reason?: string
+  cleanup: LicenseCleanupAssessment
+}
+
 export type ActivationTermScope = "license" | "device"
 export type DeviceSeatStatus = "active" | "expired" | "revoked"
 
@@ -1124,8 +1128,8 @@ export interface LicenseBatchCreateRequest {
   key_mode: "random" | "exact" | "template"
   key_value?: string
   key_template?: string
-  email_mode: "random"
-  email_domain: string
+  email_mode: "none" | "random"
+  email_domain?: string
   notes?: string
   external_customer_id?: string
   external_workspace_id?: string

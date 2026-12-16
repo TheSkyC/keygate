@@ -313,6 +313,16 @@ const pl = {
   "licenses.resendEmailConfirm":
     "Wysłać klucz licencyjny do {email} jeszcze raz? Użyj tego, gdy pierwszy e-mail nigdy nie doszedł.",
   "licenses.resendEmailAction": "Wyślij",
+  "licenses.emailNotSet": "Brak adresu e-mail",
+  "licenses.fillEmail": "Dodaj e-mail",
+  "licenses.fillEmailTitle": "Dodaj adres e-mail",
+  "licenses.fillEmailDesc":
+    "Ta licencja nie ma jeszcze adresu e-mail. Dodanie go nie spowoduje automatycznego wysłania wiadomości.",
+  "licenses.fillEmailHint":
+    "Można uzupełnić tylko pusty adres e-mail; istniejącego adresu nie można tu zmienić. Po uzupełnieniu możesz ponownie wysłać e-mail z licencją.",
+  "licenses.fillEmailAction": "Zapisz e-mail",
+  "licenses.emailFilled": "Adres e-mail dodany",
+  "licenses.emailAlreadySet": "Ta licencja ma już adres e-mail. Odświeżono najnowsze dane.",
   "licenses.revoke": "Unieważnij",
   "licenses.revokeConfirm":
     "To trwale unieważni licencję. Klient natychmiast utraci dostęp. Tej operacji nie można odwrócić.",
@@ -350,6 +360,10 @@ const pl = {
     "Plan tej licencji nie jest sprzedawany za miejsce, więc nie ma zakupionych miejsc do zmiany.",
   "licenses.quantityStripe": "ustalane przez subskrypcję Stripe",
   "licenses.issueDesc": "Ręcznie utwórz licencję dla użytkownika.",
+  "licenses.emailOptional": "E-mail (opcjonalnie)",
+  "licenses.emailOptionalHint":
+    "Pozostaw puste, aby nie wysyłać wiadomości e-mail i nie łączyć licencji z kontem portalu klienta. Licencję nadal można aktywować i weryfikować.",
+  "licenses.invalidEmail": "Podaj prawidłowy adres e-mail, np. customer@example.com.",
   "licenses.quantityHint":
     "Utwórz od 1 do 500 licencji w jednej operacji atomowej. Stały klucz można utworzyć tylko pojedynczo.",
   "licenses.keyMode": "Źródło klucza",
@@ -373,9 +387,9 @@ const pl = {
   "licenses.invalidTemplate": "Używaj tylko liter, cyfr, myślników, podkreśleń i czterech obsługiwanych zmiennych.",
   "licenses.templateNeedsVariation":
     "Szablon wielu kluczy musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
-  "licenses.emailDomain": "Domena losowego e-maila",
+  "licenses.emailDomain": "Domena losowego e-maila (opcjonalnie)",
   "licenses.emailDomainHint":
-    "Licencje w partii używają generowanych adresów, np. kg-abc123@domain. Żaden e-mail nie jest wysyłany.",
+    "Opcjonalnie. Pozostaw puste, aby utworzyć licencje bez adresu e-mail. Po podaniu domeny partie używają generowanych adresów, np. kg-abc123@domain; żaden e-mail nie jest wysyłany.",
   "licenses.invalidEmailDomain": "Podaj prawidłową domenę e-mail, np. example.com.",
   "licenses.batchIssue": "Utwórz partię",
   "licenses.batchCreated": "Partia utworzona",

@@ -301,6 +301,15 @@ const en = {
   "licenses.resendEmail": "Resend email",
   "licenses.resendEmailConfirm": "Send the license key to {email} again? Use this when the first email never arrived.",
   "licenses.resendEmailAction": "Send",
+  "licenses.emailNotSet": "No email on file",
+  "licenses.fillEmail": "Add email",
+  "licenses.fillEmailTitle": "Add an email address",
+  "licenses.fillEmailDesc": "This license has no email address yet. Adding one does not send an email automatically.",
+  "licenses.fillEmailHint":
+    "Only an empty email can be filled; an existing address cannot be changed here. You can resend the license email afterward.",
+  "licenses.fillEmailAction": "Save email",
+  "licenses.emailFilled": "Email address added",
+  "licenses.emailAlreadySet": "This license already has an email address. The latest details have been loaded.",
   "licenses.revoke": "Revoke",
   "licenses.revokeConfirm":
     "This will permanently revoke the license. The customer will lose access immediately. This cannot be undone.",
@@ -337,6 +346,10 @@ const en = {
   "licenses.quantityNotPerSeat": "This license's plan is not sold per seat, so it has no seats bought to change.",
   "licenses.quantityStripe": "set by the Stripe subscription",
   "licenses.issueDesc": "Manually create a license for a user.",
+  "licenses.emailOptional": "Email (optional)",
+  "licenses.emailOptionalHint":
+    "Leave empty to skip delivery emails and customer portal linking. The license can still be activated and verified.",
+  "licenses.invalidEmail": "Enter a valid email address, for example customer@example.com.",
   "licenses.quantityHint": "Create 1–500 licenses in one atomic batch. Fixed keys can only be used one at a time.",
   "licenses.keyMode": "Key source",
   "licenses.keyModeRandom": "Random",
@@ -356,8 +369,9 @@ const en = {
   "licenses.invalidKey": "Use only letters, numbers, hyphens, and underscores, up to 128 characters.",
   "licenses.invalidTemplate": "Use only letters, numbers, hyphens, underscores, and the four supported variables.",
   "licenses.templateNeedsVariation": "A multi-key template needs {random}, {seq}, or {batch} so each key is unique.",
-  "licenses.emailDomain": "Random email domain",
-  "licenses.emailDomainHint": "Batch licenses use generated addresses such as kg-abc123@domain. No email is sent.",
+  "licenses.emailDomain": "Random email domain (optional)",
+  "licenses.emailDomainHint":
+    "Optional. Leave empty to create licenses without an email. If set, batch licenses use generated addresses such as kg-abc123@domain; no email is sent.",
   "licenses.invalidEmailDomain": "Enter a valid email domain, for example example.com.",
   "licenses.batchIssue": "Create batch",
   "licenses.batchCreated": "Batch created",
