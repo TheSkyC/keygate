@@ -231,9 +231,9 @@ function formatDeviceSeatNo(seatNo: number): string {
 function formatRemainingTime(seconds: number, locale: string): string {
   if (seconds <= 0) return "-"
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" })
-  if (seconds >= 86400) return rtf.format(-Math.floor(seconds / 86400), "day")
-  if (seconds >= 3600) return rtf.format(-Math.floor(seconds / 3600), "hour")
-  return rtf.format(-Math.max(1, Math.ceil(seconds / 60)), "minute")
+  if (seconds >= 86400) return rtf.format(Math.floor(seconds / 86400), "day")
+  if (seconds >= 3600) return rtf.format(Math.floor(seconds / 3600), "hour")
+  return rtf.format(Math.max(1, Math.ceil(seconds / 60)), "minute")
 }
 
 const IP_ACTIONS: LicenseIPAction[] = [
