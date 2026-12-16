@@ -1660,7 +1660,8 @@ const en = {
   "nav.risk": "Risk Center",
   "licenses.risk": "Risk",
   "risk.title": "Risk Center",
-  "risk.subtitle": "Review license, IP, and device risk and apply time-bounded responses.",
+  "risk.subtitle":
+    "Review license, IP, and device risk; time-bounded responses do not change license lifecycle status.",
   "risk.allProducts": "All products",
   "risk.productFilter": "Product filter",
   "risk.tab.overview": "Overview",

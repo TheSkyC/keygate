@@ -1693,7 +1693,8 @@ const pl = {
   "nav.risk": "Centrum ryzyka",
   "licenses.risk": "Ryzyko",
   "risk.title": "Centrum ryzyka",
-  "risk.subtitle": "Sprawdzaj ryzyko licencji, adresów IP i urządzeń oraz stosuj czasowe reakcje.",
+  "risk.subtitle":
+    "Sprawdzaj ryzyko licencji, adresów IP i urządzeń; czasowe reakcje nie zmieniają stanu cyklu życia licencji.",
   "risk.allProducts": "Wszystkie produkty",
   "risk.productFilter": "Filtr produktu",
   "risk.tab.overview": "Przegląd",
