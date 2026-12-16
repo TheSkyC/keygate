@@ -1690,9 +1690,7 @@ const pl = {
   "licenses.risk": "Ryzyko",
   "risk.title": "Centrum ryzyka IP / urządzeń",
   "risk.subtitle":
-    "Obserwuj zachowanie licencji, adresów IP i urządzeń, oceniaj wersjonowane reguły i stosuj czasowe reakcje bez zmiany statusu cyklu życia licencji.",
-  "risk.adminBoundaryNotice":
-    "Wyniki ryzyka, reguły, dowody, profile IP i decyzje są widoczne tylko dla administratorów. Nowe kontrole dynamiczne działają fail-open; istniejące listy dozwolonych i limity IP dla miejsc urządzeń zachowują pierwotną semantykę fail-closed.",
+    "Przeglądaj ryzyko licencji, adresów IP i urządzeń oraz stosuj czasowe reakcje bez zmiany statusu licencji.",
   "risk.allProducts": "Wszystkie produkty",
   "risk.productFilter": "Filtr produktu",
   "risk.tab.overview": "Przegląd",
@@ -1920,8 +1918,7 @@ const pl = {
   "risk.linkedEvents": "Powiązane zdarzenia",
   "risk.noLinkedEvents": "Do tej sprawy nie powiązano zdarzeń.",
   "risk.policiesTitle": "Polityki ryzyka",
-  "risk.policiesDesc":
-    "Polityki są wersjonowane i zakresowane od systemu do licencji. Bardziej szczegółowe reguły nadpisują szersze.",
+  "risk.policiesDesc": "Reguły dziedziczą z systemu → produktu → licencji; bardziej szczegółowe mają pierwszeństwo.",
   "risk.policiesEmpty": "Brak polityk ryzyka.",
   "risk.createPolicy": "Utwórz politykę",
   "risk.editPolicy": "Edytuj politykę",
@@ -1953,7 +1950,7 @@ const pl = {
   "risk.noRules": "Brak reguł.",
   "risk.customRule": "Reguła niestandardowa",
   "risk.customRuleHint":
-    "Reguły niestandardowe oceniają sygnały custom.* i powinny używać signal_value lub signal_severity.",
+    "Reguły niestandardowe używają sygnałów custom.* i odczytują signal_value lub signal_severity.",
   "risk.window": "Okno",
   "risk.conditions": "Warunki",
   "risk.addCondition": "Dodaj warunek",
@@ -1970,7 +1967,7 @@ const pl = {
   "risk.runSimulation": "Uruchom symulację",
   "risk.labelsTitle": "Etykiety sieci",
   "risk.labelsDesc":
-    "Oznaczaj zakresy CIDR jako zaufane wyjście, wspólny NAT lub obserwację. Etykiety nie zastępują listy dozwolonych IP licencji.",
+    "Oznaczaj CIDR jako zaufane wyjście, wspólny NAT lub obserwację; etykiety nie zastępują listy dozwolonych IP.",
   "risk.labelsEmpty": "Brak etykiet sieci.",
   "risk.createLabel": "Utwórz etykietę",
   "risk.editLabel": "Edytuj etykietę",
@@ -1991,11 +1988,11 @@ const pl = {
   "risk.addRestrictionDesc": "Zastosuj czasową akcję do {subject} {id}.",
   "risk.chooseRestrictionTarget": "Wybierz podmiot i wpisz jego ID.",
   "risk.deviceRestrictionProductHint":
-    "Ograniczenia urządzeń są przechowywane jako product_id:device_ref. Wybierz produkt powyżej.",
+    "Ograniczenia urządzeń są zapisywane dla produktu. Najpierw wybierz produkt powyżej.",
   "risk.next": "Dalej",
   "risk.applyRestriction": "Zastosuj ograniczenie",
   "risk.restrictionActionHint":
-    "Akcje ograniczania tempa i przeglądu mogą zostać dostosowane; blokady zatrzymują tylko wskazaną operację SDK. Dezaktywacja i wymeldowanie pływające są zawsze zwolnione.",
+    "Akcje ograniczania tempa i przeglądu mogą zmieniać się wraz z polityką. Blokada dotyczy tylko wskazanej operacji SDK; dezaktywacja i wymeldowanie pływające są zawsze zwolnione.",
   "risk.durationMinutes": "Czas trwania (minuty)",
   "risk.durationHint": "Minimum 1 minuta, maksimum 90 dni.",
   "risk.duration1h": "1 godzina",

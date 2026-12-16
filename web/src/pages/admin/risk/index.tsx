@@ -1,7 +1,6 @@
 import { ShieldAlert } from "lucide-react"
 import { useState } from "react"
 import { ProductSelect } from "@/components/product-select"
-import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useI18n } from "@/i18n"
 import { RiskCasesTab } from "./cases"
@@ -35,10 +34,6 @@ export default function RiskCenterPage() {
           placeholder={t("risk.productFilter")}
         />
       </div>
-
-      <Card className="border-amber-200 bg-amber-50/60 dark:border-amber-900/60 dark:bg-amber-950/20">
-        <CardContent className="p-4 text-sm text-muted-foreground">{t("risk.adminBoundaryNotice")}</CardContent>
-      </Card>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto flex-wrap justify-start">

@@ -1663,9 +1663,7 @@ const en = {
   "licenses.risk": "Risk",
   "risk.title": "IP / Device Risk Center",
   "risk.subtitle":
-    "Observe license, IP, and device behavior, evaluate versioned rules, and apply time-bounded responses without changing license lifecycle status.",
-  "risk.adminBoundaryNotice":
-    "Risk scores, rules, evidence, IP profiles, and dispositions are visible only to administrators. New dynamic checks fail open; existing allowlists and device-seat IP restrictions keep their original fail-closed semantics.",
+    "Review license, IP, and device risk, and apply time-bounded responses without changing license status.",
   "risk.allProducts": "All products",
   "risk.productFilter": "Product filter",
   "risk.tab.overview": "Overview",
@@ -1893,8 +1891,7 @@ const en = {
   "risk.linkedEvents": "Linked events",
   "risk.noLinkedEvents": "No events are linked to this case.",
   "risk.policiesTitle": "Risk policies",
-  "risk.policiesDesc":
-    "Policies are versioned and scoped from system to license. More specific rules override broader ones.",
+  "risk.policiesDesc": "Rules inherit from system → product → license; more specific rules take precedence.",
   "risk.policiesEmpty": "No risk policies yet.",
   "risk.createPolicy": "Create policy",
   "risk.editPolicy": "Edit policy",
@@ -1925,7 +1922,7 @@ const en = {
   "risk.addRule": "Add rule",
   "risk.noRules": "No rules yet.",
   "risk.customRule": "Custom rule",
-  "risk.customRuleHint": "Custom rules evaluate custom.* signals and should use signal_value or signal_severity.",
+  "risk.customRuleHint": "Custom rules use custom.* signal names and read signal_value or signal_severity.",
   "risk.window": "Window",
   "risk.conditions": "Conditions",
   "risk.addCondition": "Add condition",
@@ -1941,8 +1938,7 @@ const en = {
   "risk.running": "Running…",
   "risk.runSimulation": "Run simulation",
   "risk.labelsTitle": "Network labels",
-  "risk.labelsDesc":
-    "Annotate CIDR ranges as trusted egress, shared NAT, or watch. Labels never replace the license IP allowlist.",
+  "risk.labelsDesc": "Label CIDRs as trusted egress, shared NAT, or watch; labels do not replace the IP allowlist.",
   "risk.labelsEmpty": "No network labels yet.",
   "risk.createLabel": "Create label",
   "risk.editLabel": "Edit label",
@@ -1962,12 +1958,11 @@ const en = {
   "risk.addRestriction": "Add restriction",
   "risk.addRestrictionDesc": "Apply a time-bounded action to {subject} {id}.",
   "risk.chooseRestrictionTarget": "Choose a subject and enter its ID.",
-  "risk.deviceRestrictionProductHint":
-    "Device restrictions are stored as product_id:device_ref. Select a product above.",
+  "risk.deviceRestrictionProductHint": "Device restrictions are saved per product. Select a product above first.",
   "risk.next": "Next",
   "risk.applyRestriction": "Apply restriction",
   "risk.restrictionActionHint":
-    "Throttle and review actions may be adjusted; block actions stop only the named SDK operation. Deactivate and floating check-in remain exempt.",
+    "Throttle and review actions may change with policy. Block affects only the named SDK operation; deactivation and floating check-in stay exempt.",
   "risk.durationMinutes": "Duration (minutes)",
   "risk.durationHint": "Minimum 1 minute, maximum 90 days.",
   "risk.duration1h": "1 hour",

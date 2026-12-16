@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Ban, Code2, History, ListChecks, Pencil, Play, Plus, SlidersHorizontal, Trash2 } from "lucide-react"
 import { useState } from "react"
+import { HelpTip } from "@/components/help-tip"
 import { showToast } from "@/components/toast"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -509,7 +510,6 @@ function RuleEditorCard({
   const def = definitionFor(catalog, draft.rule_key)
   const fields = fieldOptions(def)
   const isCustom = draft.rule_key.startsWith("custom.")
-  const builtinKeys = new Set((catalog?.rules || []).map((r) => r.key))
 
   const updateCondition = (index: number, next: ConditionDraft) => {
     onChange({
@@ -547,12 +547,15 @@ function RuleEditorCard({
           </Select>
           {isCustom && (
             <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_9rem]">
-              <Input
-                value={draft.rule_key}
-                onChange={(e) => onChange({ ...draft, rule_key: e.target.value })}
-                placeholder="custom.signal_name"
-                className="font-mono"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  value={draft.rule_key}
+                  onChange={(e) => onChange({ ...draft, rule_key: e.target.value })}
+                  placeholder="custom.signal_name"
+                  className="font-mono"
+                />
+                <HelpTip text={t("risk.customRuleHint")} />
+              </div>
               <Select value={draft.subject} onValueChange={(v) => onChange({ ...draft, subject: v })}>
                 <SelectTrigger>
                   <SelectValue />
@@ -770,9 +773,6 @@ function RuleEditorCard({
               />
             </div>
           </div>
-          {!builtinKeys.has(draft.rule_key) && isCustom && (
-            <p className="mt-2 text-xs text-muted-foreground">{t("risk.customRuleHint")}</p>
-          )}
         </>
       )}
     </div>
