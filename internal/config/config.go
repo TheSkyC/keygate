@@ -118,6 +118,22 @@ type Config struct {
 	// reasonable default that doesn't OOM modest VMs. Larger artifacts
 	// must use unsigned mode (Phase 3 will add streaming via tempfile).
 	MaxReleaseSignSize int64
+
+	// ─── IP / device risk center ───
+	// The center is additive: disabling it leaves the existing license IP
+	// allowlist, device-seat IP limit and IP audit untouched. Policy templates
+	// default to observe, so no automatic blocking is enabled by deployment.
+	RiskCenterEnabled         bool
+	RiskDefaultMode           string
+	RiskEventRetentionDays    int
+	RiskDecisionRetentionDays int
+	RiskDecisionSampleRate    float64
+	RiskScoreHalfLifeHours    int
+	RiskPolicyRefreshInterval string
+	RiskEnrichmentProvider    string
+	RiskGeolite2DBPath        string
+	RiskRawIPInWebhooks       bool
+	RiskMaxContextBytes       int
 }
 
 func Load() (*Config, error) {
@@ -184,6 +200,27 @@ func Load() (*Config, error) {
 	cfg.StorageFeedURLTTL = envOr("STORAGE_FEED_URL_TTL", "24h")
 	cfg.ReleaseKeyEncryptionKey = os.Getenv("RELEASE_KEY_ENCRYPTION_KEY")
 	cfg.MaxReleaseSignSize = int64(envIntOr("MAX_RELEASE_SIGN_SIZE_MB", 500)) * 1024 * 1024
+
+	cfg.RiskCenterEnabled = envBoolOr("RISK_CENTER_ENABLED", true)
+	cfg.RiskDefaultMode = strings.ToLower(strings.TrimSpace(envOr("RISK_DEFAULT_MODE", "observe")))
+	if cfg.RiskDefaultMode != "observe" && cfg.RiskDefaultMode != "alert" && cfg.RiskDefaultMode != "enforce" {
+		cfg.RiskDefaultMode = "observe"
+	}
+	cfg.RiskEventRetentionDays = max(1, envIntOr("RISK_EVENT_RETENTION_DAYS", 90))
+	cfg.RiskDecisionRetentionDays = max(1, envIntOr("RISK_DECISION_RETENTION_DAYS", 30))
+	cfg.RiskDecisionSampleRate = envFloatOr("RISK_DECISION_SAMPLE_RATE", 0.05)
+	if cfg.RiskDecisionSampleRate < 0 {
+		cfg.RiskDecisionSampleRate = 0
+	}
+	if cfg.RiskDecisionSampleRate > 1 {
+		cfg.RiskDecisionSampleRate = 1
+	}
+	cfg.RiskScoreHalfLifeHours = max(1, envIntOr("RISK_SCORE_HALF_LIFE_HOURS", 24))
+	cfg.RiskPolicyRefreshInterval = envOr("RISK_POLICY_REFRESH_INTERVAL", "5s")
+	cfg.RiskEnrichmentProvider = strings.ToLower(strings.TrimSpace(envOr("RISK_ENRICHMENT_PROVIDER", "none")))
+	cfg.RiskGeolite2DBPath = strings.TrimSpace(os.Getenv("RISK_GEOLITE2_DB_PATH"))
+	cfg.RiskRawIPInWebhooks = envBoolOr("RISK_RAW_IP_IN_WEBHOOKS", false)
+	cfg.RiskMaxContextBytes = max(256, envIntOr("RISK_MAX_CONTEXT_BYTES", 4096))
 
 	if cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
@@ -386,6 +423,18 @@ func envIntOr(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+func envBoolOr(key string, fallback bool) bool {
+	raw, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fallback
+	}
+	v, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		return fallback
+	}
+	return v
 }
 
 func envFloatOr(key string, fallback float64) float64 {

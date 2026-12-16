@@ -1,0 +1,16 @@
+DROP TABLE IF EXISTS risk_device_ips;
+DROP TABLE IF EXISTS risk_device_licenses;
+DROP TABLE IF EXISTS risk_metric_buckets;
+DROP TABLE IF EXISTS risk_ip_profiles;
+DROP TABLE IF EXISTS risk_device_profiles;
+DROP TABLE IF EXISTS license_risk_state;
+DROP TABLE IF EXISTS risk_decisions;
+DROP TABLE IF EXISTS risk_case_notes;
+DROP TABLE IF EXISTS risk_case_events;
+DROP TABLE IF EXISTS risk_cases;
+DROP TABLE IF EXISTS risk_signals;
+DROP TABLE IF EXISTS risk_events;
+DROP TABLE IF EXISTS risk_restrictions;
+DROP TABLE IF EXISTS risk_ip_labels;
+DROP TABLE IF EXISTS risk_policy_versions;
+DROP TABLE IF EXISTS risk_policies;
