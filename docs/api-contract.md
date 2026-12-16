@@ -434,6 +434,28 @@ each route requires.
   rule hit; the deduplicated event and decision tables remain the source
   for those details.
 
+### Online invalidation and offline-token boundary
+
+- Device-seat revoke/restore, activation deletion, license key rotation and
+  active risk restrictions are read from shared PostgreSQL on the next
+  online check. The matching online operation fails immediately on any
+  instance serving that request: a revoked seat, deleted activation or
+  rotated-out key answers `LICENSE_NOT_FOUND`, while a matching active
+  restriction returns its documented `403` or `429` risk error. Restriction
+  actions only affect their documented operations (`block_activation`,
+  `block_seat_claim`, `block_verify` and `block_download`); deactivate and
+  floating check-in remain exempt.
+- Risk policies, guardrails, IP labels and emergency switches are held in
+  per-process snapshots. A local write invalidates the local risk snapshot,
+  while other instances refresh on their configured interval (risk
+  snapshots default to 5 seconds, emergency switches to 2 seconds) and keep
+  the previous snapshot if refresh fails. Cross-instance propagation is
+  therefore **eventually consistent**, not a strongly real-time guarantee.
+- A signed offline token verifies locally and cannot be recalled by the
+  server before its signed `exp`. Short TTLs and deadline clamping are the
+  server-side control; online checks remain the only way to enforce an
+  activation, seat or restriction change immediately.
+
 ### Events, cases and restrictions
 
 - Risk events are deduplicated by rule, target and dedupe window. They
