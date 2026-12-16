@@ -1,6 +1,9 @@
 package risk
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 var catalog = map[string]RuleDefinition{
 	"license.distinct_ips": {
@@ -190,5 +193,23 @@ func IsValidAction(action string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// WindowDuration resolves a rule window name to its duration.
+func WindowDuration(name string) (time.Duration, bool) {
+	switch name {
+	case "5m":
+		return 5 * time.Minute, true
+	case "15m":
+		return 15 * time.Minute, true
+	case "1h":
+		return time.Hour, true
+	case "24h":
+		return 24 * time.Hour, true
+	case "7d":
+		return 7 * 24 * time.Hour, true
+	default:
+		return 0, false
 	}
 }

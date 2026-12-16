@@ -100,3 +100,21 @@ func enforceLicenseIPPolicy(ctx context.Context, st *store.Store, logger *slog.L
 	recordLicenseIPDecision(ctx, st, logger, in, model.IPOutcomeBlocked, "IP_NOT_ALLOWED")
 	return apperr.New(403, "IP_NOT_ALLOWED", "current IP address is not allowed for this license")
 }
+
+// enforcePublicAccess applies the existing hard license policy first
+// (allowlist) and then the additive dynamic risk center. The hard
+// policy keeps its fail-closed semantics; the risk service fails open.
+func enforcePublicAccess(ctx context.Context, st *store.Store, logger *slog.Logger, riskSvc *RiskService, lic *model.License, in store.LicenseIPUsageInput, operation string) error {
+	if err := enforceLicenseIPPolicy(ctx, st, logger, lic, in); err != nil {
+		return err
+	}
+	if riskSvc == nil || lic == nil {
+		return nil
+	}
+	return riskSvc.Enforce(ctx, RiskCheckRequest{
+		LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
+		LicenseCreated: lic.CreatedAt, Operation: operation,
+		IPAddress: in.IPAddress, DeviceRef: in.DeviceRef,
+		DeviceSeatMode: lic.UsesDeviceSeats(),
+	})
+}

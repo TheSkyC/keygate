@@ -280,6 +280,21 @@ func main() {
 	)
 	webhookSvc := service.NewWebhookService(db, logger, webhookHTTPTimeout, cfg.WebhookMaxAttempts, cfg.WebhookAllowPrivate)
 	emailSvc := service.NewEmailService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom, logger, db)
+	riskRefresh, err := time.ParseDuration(cfg.RiskPolicyRefreshInterval)
+	if err != nil || riskRefresh <= 0 {
+		logger.Warn("invalid RISK_POLICY_REFRESH_INTERVAL, using 5s", "value", cfg.RiskPolicyRefreshInterval)
+		riskRefresh = 5 * time.Second
+	}
+	riskSvc := service.NewRiskService(service.RiskServiceConfig{
+		Store: db, Webhook: webhookSvc, Logger: logger,
+		Enabled: cfg.RiskCenterEnabled, DefaultMode: cfg.RiskDefaultMode,
+		DecisionSampleRate: cfg.RiskDecisionSampleRate,
+		HalfLife:           time.Duration(cfg.RiskScoreHalfLifeHours) * time.Hour,
+		RefreshInterval:    riskRefresh,
+		EventRetention:     time.Duration(cfg.RiskEventRetentionDays) * 24 * time.Hour,
+		DecisionRetention:  time.Duration(cfg.RiskDecisionRetentionDays) * 24 * time.Hour,
+		MaxContextBytes:    cfg.RiskMaxContextBytes, RawIPInWebhooks: cfg.RiskRawIPInWebhooks,
+	})
 	emailSvc.SetBaseURL(cfg.BaseURL)
 	// LICENSE_SIGNING_KEY is a 32-byte ed25519 seed in hex. Parsed
 	// once here so an invalid value fails fast at startup rather
@@ -295,6 +310,10 @@ func main() {
 	seatSvc := service.NewSeatService(db, webhookSvc, emailSvc, logger, cfg.BaseURL)
 	entitlementSvc := service.NewEntitlementService(db, logger)
 	floatingSvc := service.NewFloatingService(db, logger, bf)
+	licenseSvc.SetRisk(riskSvc)
+	usageSvc.SetRisk(riskSvc)
+	entitlementSvc.SetRisk(riskSvc)
+	floatingSvc.SetRisk(riskSvc)
 
 	// ─── Release subsystem (storage + service) ───
 	// When STORAGE_* env vars aren't configured we fall back to a Disabled
@@ -419,6 +438,7 @@ func main() {
 		UploadTTL:   uploadTTL,
 		DownloadTTL: downloadTTL,
 	})
+	releaseSvc.SetRisk(riskSvc)
 
 	licenseH := handler.NewLicenseHandler(licenseSvc)
 	authH := &handler.AuthHandler{Store: db, Config: cfg, Email: emailSvc, Webhook: webhookSvc}
@@ -519,6 +539,8 @@ func main() {
 	}
 
 	go webhookSvc.StartRetryLoop(ctx, webhookRetryInterval)
+
+	riskSvc.Start(ctx)
 
 	go floatingSvc.StartCleanupLoop(ctx, time.Minute)
 

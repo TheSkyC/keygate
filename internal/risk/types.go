@@ -39,6 +39,7 @@ const (
 	OperationFeed              = "feed"
 	OperationDeactivate        = "deactivate"
 	OperationFloatingCheckin   = "floating_checkin"
+	OperationAuthFailure       = "auth_failure"
 )
 
 const (

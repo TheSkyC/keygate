@@ -218,9 +218,13 @@ type APIKey struct {
 // Real customer asks decide what gets added (e.g. usage:write,
 // licenses:read). Keep this list short and meaningful.
 const (
-	ScopeAdmin         = "admin"
-	ScopeLicensesWrite = "licenses:write"
-	ScopeReleasesWrite = "releases:write"
+	ScopeAdmin           = "admin"
+	ScopeLicensesWrite   = "licenses:write"
+	ScopeReleasesWrite   = "releases:write"
+	ScopeRiskRead        = "risk:read"
+	ScopeRiskWrite       = "risk:write"
+	ScopeRiskPolicyWrite = "risk:policy:write"
+	ScopeRiskSignalWrite = "risk:signal:write"
 )
 
 // AllScopes is the closed enumeration used to validate
@@ -228,7 +232,10 @@ const (
 // rejected at the boundary so a typo doesn't silently become a
 // useless key.
 func AllScopes() []string {
-	return []string{ScopeAdmin, ScopeLicensesWrite, ScopeReleasesWrite}
+	return []string{
+		ScopeAdmin, ScopeLicensesWrite, ScopeReleasesWrite,
+		ScopeRiskRead, ScopeRiskWrite, ScopeRiskPolicyWrite, ScopeRiskSignalWrite,
+	}
 }
 
 // IsValidScope reports whether s is a known scope.
@@ -1303,6 +1310,16 @@ const (
 	EventActivationWentQuiet    = "activation.went_quiet"
 	EventActivationLimitReached = "activation.limit_reached"
 	EventSeatInvitePending      = "seat.invite_pending"
+
+	// Risk center events. Payloads omit raw IPs, emails and License Keys by default.
+	EventRiskEventCreated       = "risk.event.created"
+	EventRiskEventAcknowledged  = "risk.event.acknowledged"
+	EventRiskEventResolved      = "risk.event.resolved"
+	EventRiskCaseOpened         = "risk.case.opened"
+	EventRiskCaseClosed         = "risk.case.closed"
+	EventRiskRestrictionApplied = "risk.restriction.applied"
+	EventRiskRestrictionRevoked = "risk.restriction.revoked"
+	EventRiskPolicyUpdated      = "risk.policy.updated"
 )
 
 // WebhookEvents is every event a webhook can subscribe to. Delivery
@@ -1317,6 +1334,9 @@ var WebhookEvents = []string{
 	EventLicenseQuantityChanged, EventQuotaWarning, EventQuotaExceeded,
 	EventSeatAdded, EventSeatRemoved, EventPlanChanged, EventReleasePublished, EventReleaseYanked, EventReleaseUnyanked,
 	EventLicenseNotActivated, EventActivationWentQuiet, EventActivationLimitReached, EventSeatInvitePending,
+	EventRiskEventCreated, EventRiskEventAcknowledged, EventRiskEventResolved,
+	EventRiskCaseOpened, EventRiskCaseClosed, EventRiskRestrictionApplied,
+	EventRiskRestrictionRevoked, EventRiskPolicyUpdated,
 }
 
 // IsValidWebhookEvent reports whether e is in WebhookEvents.

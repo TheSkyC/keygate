@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/store"
 	"github.com/tabloy/keygate/pkg/apperr"
 )
@@ -63,11 +64,14 @@ type UsageService struct {
 	email            *EmailService
 	logger           *slog.Logger
 	warningThreshold float64
+	risk             *RiskService
 }
 
 func NewUsageService(s *store.Store, wh *WebhookService, em *EmailService, logger *slog.Logger, warningThreshold float64) *UsageService {
 	return &UsageService{store: s, webhook: wh, email: em, logger: logger, warningThreshold: warningThreshold}
 }
+
+func (s *UsageService) SetRisk(r *RiskService) { s.risk = r }
 
 type RecordUsageInput struct {
 	LicenseKey string
@@ -106,10 +110,10 @@ func (s *UsageService) RecordUsage(ctx context.Context, in RecordUsageInput) (ou
 		return nil, err
 	}
 	if !in.SkipIPPolicy {
-		if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 			LicenseID: lic.ID, Action: model.IPActionUsage,
 			IPAddress: in.IPAddress, PeerIP: in.PeerIP,
-		}); err != nil {
+		}, risk.OperationUsage); err != nil {
 			return nil, err
 		}
 	}
@@ -283,10 +287,10 @@ func (s *UsageService) getQuotaStatus(ctx context.Context, licenseKey, feature, 
 		return nil, err
 	}
 	if enforceIPPolicy {
-		if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+		if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 			LicenseID: lic.ID, Action: model.IPActionUsageStatus,
 			IPAddress: ip, PeerIP: peer,
-		}); err != nil {
+		}, risk.OperationUsage); err != nil {
 			return nil, err
 		}
 	}

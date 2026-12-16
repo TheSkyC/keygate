@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/store"
 	"github.com/tabloy/keygate/pkg/apperr"
 )
@@ -15,11 +16,14 @@ type FloatingService struct {
 	store    *store.Store
 	logger   *slog.Logger
 	failures FailureTracker
+	risk     *RiskService
 }
 
 func NewFloatingService(s *store.Store, logger *slog.Logger, failures FailureTracker) *FloatingService {
 	return &FloatingService{store: s, logger: logger, failures: failures}
 }
+
+func (s *FloatingService) SetRisk(r *RiskService) { s.risk = r }
 
 type CheckOutInput struct {
 	LicenseKey string
@@ -61,10 +65,10 @@ func (s *FloatingService) CheckOut(ctx context.Context, in CheckOutInput) (out *
 		}
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionFloatingCheckout,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
-	}); err != nil {
+	}, risk.OperationFloatingCheckout); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -179,10 +183,10 @@ func (s *FloatingService) HeartbeatWithIP(ctx context.Context, licenseKey, ident
 	if lic.Plan == nil || lic.Plan.LicenseModel != "floating" {
 		return nil, licenseNotFound()
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionFloatingHeartbeat,
 		IPAddress: ip, PeerIP: peer,
-	}); err != nil {
+	}, risk.OperationFloatingHeartbeat); err != nil {
 		return nil, err
 	}
 	defer func() {

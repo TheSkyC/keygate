@@ -6,17 +6,21 @@ import (
 	"time"
 
 	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/store"
 )
 
 type EntitlementService struct {
 	store  *store.Store
 	logger *slog.Logger
+	risk   *RiskService
 }
 
 func NewEntitlementService(s *store.Store, logger *slog.Logger) *EntitlementService {
 	return &EntitlementService{store: s, logger: logger}
 }
+
+func (s *EntitlementService) SetRisk(r *RiskService) { s.risk = r }
 
 type CheckInput struct {
 	LicenseKey string
@@ -55,10 +59,10 @@ func (s *EntitlementService) Check(ctx context.Context, in CheckInput) (out *Che
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionEntitlement,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
-	}); err != nil {
+	}, risk.OperationEntitlement); err != nil {
 		return nil, err
 	}
 	defer func() {

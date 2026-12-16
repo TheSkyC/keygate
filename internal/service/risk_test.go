@@ -1,0 +1,211 @@
+package service
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
+	"github.com/tabloy/keygate/internal/store"
+)
+
+func newTestRiskService(t *testing.T, s *store.Store) *RiskService {
+	t.Helper()
+	rs := NewRiskService(RiskServiceConfig{
+		Store: s, Logger: slog.Default(), Enabled: true,
+		DefaultMode: risk.ModeObserve, DecisionSampleRate: 0,
+		HalfLife: 24 * time.Hour, RefreshInterval: time.Hour,
+	})
+	if err := rs.RefreshCache(context.Background()); err != nil {
+		t.Fatalf("refresh risk cache: %v", err)
+	}
+	return rs
+}
+
+func createRiskPolicyFixture(t *testing.T, s *store.Store, scopeType, scopeID, mode string, rules []risk.Rule) *model.RiskPolicy {
+	t.Helper()
+	normalized, err := risk.NormalizeAndValidateRules(rules)
+	if err != nil {
+		t.Fatalf("normalize rules: %v", err)
+	}
+	p := &model.RiskPolicy{
+		Name: "test-risk-policy", ScopeType: scopeType, ScopeID: scopeID,
+		Enabled: true, Priority: 10, CreatedBy: "test",
+	}
+	v := &model.RiskPolicyVersion{Mode: mode, Rules: normalized, CreatedBy: "test"}
+	if err := s.CreateRiskPolicy(context.Background(), p, v); err != nil {
+		t.Fatalf("create risk policy: %v", err)
+	}
+	return p
+}
+
+func seedLicenseIPSummary(t *testing.T, s *store.Store, licenseID, ip string) {
+	t.Helper()
+	if err := s.RecordLicenseIPUsage(context.Background(), store.LicenseIPUsageInput{
+		LicenseID: licenseID, Action: model.IPActionVerify, Outcome: model.IPOutcomeAllowed,
+		IPAddress: ip, RecordEvent: false,
+	}); err != nil {
+		t.Fatalf("seed license IP summary: %v", err)
+	}
+}
+
+func TestRiskObserveModeRecordsEventWithoutBlocking(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	seedLicenseIPSummary(t, s, lic.ID, "203.0.113.10")
+
+	createRiskPolicyFixture(t, s, risk.ScopeLicense, lic.ID, risk.ModeObserve, []risk.Rule{{
+		RuleKey:    "license.distinct_ips",
+		Conditions: risk.Condition{Field: "distinct_ips", Op: "gte", Value: 1},
+		ScoreDelta: 20, Actions: []string{risk.ActionBlockActivation, risk.ActionNotify},
+	}})
+	rs := newTestRiskService(t, s)
+	svc, _ := newDeviceSeatService(t, s)
+	svc.SetRisk(rs)
+
+	res, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "observe-machine", IdentifierType: "device",
+		IPAddress: "203.0.113.10",
+	})
+	if err != nil {
+		t.Fatalf("observe mode should not block activation: %v", err)
+	}
+	if res.Status != "activated" {
+		t.Fatalf("activation status = %q, want activated", res.Status)
+	}
+	events, total, err := s.ListRiskEvents(ctx, store.RiskEventFilter{LicenseID: lic.ID, Limit: 10})
+	if err != nil {
+		t.Fatalf("list risk events: %v", err)
+	}
+	if total != 1 || len(events) != 1 || events[0].Decision != risk.DecisionObserve {
+		t.Fatalf("risk events = total %d %+v, want one observe event", total, events)
+	}
+}
+
+func TestRiskEnforceBlocksActivationAndHandlesRestrictionLifecycle(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	seedLicenseIPSummary(t, s, lic.ID, "203.0.113.20")
+
+	createRiskPolicyFixture(t, s, risk.ScopeLicense, lic.ID, risk.ModeEnforce, []risk.Rule{{
+		RuleKey:    "license.distinct_ips",
+		Conditions: risk.Condition{Field: "distinct_ips", Op: "gte", Value: 1},
+		ScoreDelta: 50, Actions: []string{risk.ActionBlockActivation},
+	}})
+	rs := newTestRiskService(t, s)
+	svc, _ := newDeviceSeatService(t, s)
+	svc.SetRisk(rs)
+
+	_, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "blocked-machine", IdentifierType: "device",
+		IPAddress: "203.0.113.20",
+	})
+	requireAppCode(t, err, 403, "LICENSE_RESTRICTED")
+
+	// Remove the rule, then activate normally and exercise a manual
+	// block_verify restriction plus revocation.
+	if err := s.DisableRiskPolicy(ctx, findPolicyID(t, s, lic.ID)); err != nil {
+		t.Fatalf("disable policy: %v", err)
+	}
+	rs.RefreshCache(ctx)
+	res, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "allowed-machine", IdentifierType: "device",
+		IPAddress: "203.0.113.21",
+	})
+	if err != nil || res.Status != "activated" {
+		t.Fatalf("activation after policy disabled: %+v err %v", res, err)
+	}
+	now := time.Now().UTC()
+	r := &model.RiskRestriction{
+		SubjectType: risk.SubjectLicense, SubjectID: lic.ID, Action: risk.ActionBlockVerify,
+		Reason: "test hold", ExpiresAt: now.Add(time.Hour), CreatedBy: "test",
+	}
+	if err := s.CreateRiskRestriction(ctx, r); err != nil {
+		t.Fatalf("create restriction: %v", err)
+	}
+	_, err = svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "allowed-machine", IPAddress: "203.0.113.21",
+	})
+	requireAppCode(t, err, 403, "LICENSE_RESTRICTED")
+
+	if _, err := s.RevokeRiskRestriction(ctx, r.ID, "test", "resolved"); err != nil {
+		t.Fatalf("revoke restriction: %v", err)
+	}
+	if _, err := svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "allowed-machine", IPAddress: "203.0.113.21",
+	}); err != nil {
+		t.Fatalf("verify after revocation: %v", err)
+	}
+	// Deactivate must remain exempt from dynamic restrictions.
+	if err := svc.Deactivate(ctx, DeactivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "allowed-machine", IPAddress: "203.0.113.21",
+	}); err != nil {
+		t.Fatalf("deactivate must stay exempt: %v", err)
+	}
+}
+
+func TestRiskTrustedEgressExemptionAndManualThrottle(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	seedLicenseIPSummary(t, s, lic.ID, "203.0.113.30")
+
+	createRiskPolicyFixture(t, s, risk.ScopeLicense, lic.ID, risk.ModeEnforce, []risk.Rule{{
+		RuleKey:    "license.distinct_ips",
+		Conditions: risk.Condition{Field: "distinct_ips", Op: "gte", Value: 1},
+		Actions:    []string{risk.ActionBlockActivation}, TrustedEgressExempt: true,
+	}})
+	expires := time.Now().UTC().Add(time.Hour)
+	label := &model.RiskIPLabel{
+		ScopeType: risk.ScopeLicense, ScopeID: lic.ID, Label: "trusted_egress",
+		CIDR: "203.0.113.0/24", ExpiresAt: &expires, CreatedBy: "test",
+	}
+	if err := s.CreateRiskIPLabel(ctx, label); err != nil {
+		t.Fatalf("create trusted egress label: %v", err)
+	}
+	rs := newTestRiskService(t, s)
+	svc, _ := newDeviceSeatService(t, s)
+	svc.SetRisk(rs)
+	if _, err := svc.Activate(ctx, ActivateInput{
+		LicenseKey: lic.LicenseKey, Identifier: "office-machine", IdentifierType: "device",
+		IPAddress: "203.0.113.30",
+	}); err != nil {
+		t.Fatalf("trusted egress should exempt dynamic block: %v", err)
+	}
+
+	// Exhaust the activation limit then attach a throttle restriction so
+	// the next request is answered with Retry-After details.
+	r := &model.RiskRestriction{
+		SubjectType: risk.SubjectLicense, SubjectID: lic.ID, Action: risk.ActionThrottle,
+		Reason: "test throttle", ExpiresAt: time.Now().UTC().Add(time.Hour), CreatedBy: "test",
+	}
+	if err := s.CreateRiskRestriction(ctx, r); err != nil {
+		t.Fatalf("create throttle: %v", err)
+	}
+	_, err := svc.Verify(ctx, VerifyInput{
+		LicenseKey: lic.LicenseKey, Identifier: "office-machine", IPAddress: "203.0.113.30",
+	})
+	requireAppCode(t, err, 429, "RISK_THROTTLED")
+}
+
+func findPolicyID(t *testing.T, s *store.Store, licenseID string) string {
+	t.Helper()
+	policies, err := s.ListRiskPolicies(context.Background(), "")
+	if err != nil {
+		t.Fatalf("list policies: %v", err)
+	}
+	for _, p := range policies {
+		if p.ScopeType == risk.ScopeLicense && p.ScopeID == licenseID {
+			return p.ID
+		}
+	}
+	t.Fatalf("policy for license %s not found", licenseID)
+	return ""
+}

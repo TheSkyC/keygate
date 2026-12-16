@@ -13,6 +13,7 @@ import (
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/middleware"
 	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/store"
 	"github.com/tabloy/keygate/pkg/apperr"
 )
@@ -40,6 +41,8 @@ type LicenseService struct {
 	webhook    *WebhookService
 	// email sends the activation-limit notice; nil sends none.
 	email *EmailService
+	// risk is the additive IP/device risk center; nil keeps legacy behavior.
+	risk *RiskService
 }
 
 func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slog.Logger, failures FailureTracker, webhook *WebhookService) *LicenseService {
@@ -48,6 +51,10 @@ func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slo
 
 // SetEmail attaches the email service, for the activation-limit notice.
 func (s *LicenseService) SetEmail(e *EmailService) { s.email = e }
+
+// SetRisk attaches the additive risk center. A nil service leaves all
+// existing hard IP and seat policies unchanged.
+func (s *LicenseService) SetRisk(r *RiskService) { s.risk = r }
 
 // SigningPublicKey returns the ed25519 public key that pairs with
 // the service's signing key. Exposed so handlers can serve it on
@@ -131,15 +138,28 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	if err := refuseFloating(lic); err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionActivate,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
 		DeviceRef: ipDeviceRef(in.IdentifierType, in.Identifier),
-	}); err != nil {
+	}, risk.OperationActivate); err != nil {
 		return nil, err
 	}
 
 	if lic.UsesDeviceSeats() {
+		if s.risk != nil {
+			exists, err := s.store.DeviceSeatExistsForIdentifier(ctx, lic.ID, in.Identifier)
+			if err == nil && !exists {
+				if err := s.risk.Enforce(ctx, RiskCheckRequest{
+					LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
+					LicenseCreated: lic.CreatedAt, Operation: risk.OperationSeatClaim,
+					IPAddress: normalizeRequestIP(in.IPAddress),
+					DeviceRef: model.DeviceSeatReference(in.Identifier), DeviceSeatMode: true,
+				}); err != nil {
+					return nil, err
+				}
+			}
+		}
 		return s.activateDeviceSeat(ctx, lic, in)
 	}
 
@@ -287,6 +307,9 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 // answered from here — and a plain 404 tells a client nothing about
 // the wall it has just walked into, so it comes straight back.
 func (s *LicenseService) recordFailure(ip string) *apperr.AppError {
+	if s.risk != nil {
+		s.risk.RecordAuthFailure(ip)
+	}
 	return recordAddressFailure(s.failures, ip)
 }
 
@@ -394,11 +417,11 @@ func (s *LicenseService) Verify(ctx context.Context, in VerifyInput) (*VerifyRes
 	if err := refuseFloating(lic); err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionVerify,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
 		DeviceRef: model.DeviceSeatReference(in.Identifier),
-	}); err != nil {
+	}, risk.OperationVerify); err != nil {
 		return nil, err
 	}
 

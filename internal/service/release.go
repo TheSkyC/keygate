@@ -21,6 +21,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/tabloy/keygate/internal/model"
+	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/storage"
 	"github.com/tabloy/keygate/internal/store"
 	"github.com/tabloy/keygate/pkg/apperr"
@@ -52,6 +53,7 @@ type ReleaseService struct {
 	webhook     *WebhookService
 	uploadTTL   time.Duration
 	downloadTTL time.Duration
+	risk        *RiskService
 }
 
 type ReleaseServiceConfig struct {
@@ -87,6 +89,9 @@ func NewReleaseService(c ReleaseServiceConfig) *ReleaseService {
 		downloadTTL: c.DownloadTTL,
 	}
 }
+
+// SetRisk attaches the additive risk center.
+func (s *ReleaseService) SetRisk(r *RiskService) { s.risk = r }
 
 // ─── Inputs / Outputs ───
 
@@ -910,10 +915,10 @@ func (s *ReleaseService) GenerateDownload(ctx context.Context, in DownloadInput)
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionDownload,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP,
-	}); err != nil {
+	}, risk.OperationDownload); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -1177,10 +1182,10 @@ func (s *ReleaseService) FeedCutoffWithIP(ctx context.Context, licenseKey, produ
 	if err != nil {
 		return nil, err
 	}
-	if err := enforceLicenseIPPolicy(ctx, s.store, s.logger, lic, store.LicenseIPUsageInput{
+	if err := enforcePublicAccess(ctx, s.store, s.logger, s.risk, lic, store.LicenseIPUsageInput{
 		LicenseID: lic.ID, Action: model.IPActionFeed,
 		IPAddress: ip, PeerIP: peer,
-	}); err != nil {
+	}, risk.OperationFeed); err != nil {
 		return nil, err
 	}
 	defer func() {
