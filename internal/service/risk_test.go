@@ -209,3 +209,30 @@ func findPolicyID(t *testing.T, s *store.Store, licenseID string) string {
 	t.Fatalf("policy for license %s not found", licenseID)
 	return ""
 }
+
+func TestSanitizeRiskWebhookDataStripsSensitiveFields(t *testing.T) {
+	in := map[string]any{
+		"event_id":        "ev_1",
+		"ip_address":      "203.0.113.9",
+		"license_key":     "KEY-SECRET",
+		"email":           "person@example.com",
+		"internal_reason": "private note",
+		"nested": map[string]any{
+			"subject_id": "203.0.113.9",
+			"severity":   "high",
+		},
+	}
+	got := sanitizeRiskWebhookData(in)
+	if got["event_id"] != "ev_1" {
+		t.Fatalf("event_id = %v, want ev_1", got["event_id"])
+	}
+	for _, key := range []string{"ip_address", "license_key", "email", "internal_reason"} {
+		if _, ok := got[key]; ok {
+			t.Fatalf("sensitive key %q survived sanitization: %#v", key, got)
+		}
+	}
+	nested, _ := got["nested"].(map[string]any)
+	if _, ok := nested["subject_id"]; ok || nested["severity"] != "high" {
+		t.Fatalf("nested sanitization = %#v", nested)
+	}
+}

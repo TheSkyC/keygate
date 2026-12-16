@@ -103,6 +103,13 @@ func (h *AdminRiskHandler) checkLicenseScope(c *gin.Context, licenseID string) b
 	return requireKeyProductScope(c, pid)
 }
 
+func (h *AdminRiskHandler) dispatchRiskEvent(c *gin.Context, event, productID string, data map[string]any) {
+	if h.Risk == nil || productID == "" {
+		return
+	}
+	h.Risk.DispatchAdminEvent(c.Request.Context(), event, productID, data)
+}
+
 func (h *AdminRiskHandler) auditRisk(c *gin.Context, productID, entity, entityID, action string, changes map[string]any) {
 	h.Store.Audit(c.Request.Context(), &model.AuditLog{
 		Entity: entity, EntityID: entityID, Action: action,
@@ -289,6 +296,14 @@ func (h *AdminRiskHandler) transitionEvent(c *gin.Context, action string) {
 	h.auditRisk(c, updated.ProductID, "risk_event", updated.ID, "risk_event_"+actionName, map[string]any{
 		"from_status": ev.Status, "to_status": updated.Status, "reason": reason,
 	})
+	if eventName := map[string]string{
+		"ack": model.EventRiskEventAcknowledged, "resolve": model.EventRiskEventResolved,
+	}[action]; eventName != "" {
+		h.dispatchRiskEvent(c, eventName, updated.ProductID, map[string]any{
+			"event_id": updated.ID, "license_id": updated.LicenseID, "rule_key": updated.RuleKey,
+			"severity": updated.Severity, "decision": updated.Decision, "status": updated.Status,
+		})
+	}
 	response.OK(c, updated)
 }
 
@@ -478,6 +493,10 @@ func (h *AdminRiskHandler) CreateCase(c *gin.Context) {
 		"subject_type": caseRecord.SubjectType, "subject_id": caseRecord.SubjectID,
 		"severity": caseRecord.Severity, "event_count": len(eventIDs),
 	})
+	h.dispatchRiskEvent(c, model.EventRiskCaseOpened, caseRecord.ProductID, map[string]any{
+		"case_id": caseRecord.ID, "subject_type": caseRecord.SubjectType,
+		"severity": caseRecord.Severity, "status": caseRecord.Status, "event_count": len(eventIDs),
+	})
 	response.Created(c, caseRecord)
 }
 
@@ -615,6 +634,12 @@ func (h *AdminRiskHandler) UpdateCase(c *gin.Context) {
 		return
 	}
 	h.auditRisk(c, updated.ProductID, "risk_case", updated.ID, "risk_case_updated", changes)
+	if cs.Status != "closed" && updated.Status == "closed" {
+		h.dispatchRiskEvent(c, model.EventRiskCaseClosed, updated.ProductID, map[string]any{
+			"case_id": updated.ID, "subject_type": updated.SubjectType,
+			"severity": updated.Severity, "status": updated.Status,
+		})
+	}
 	response.OK(c, updated)
 }
 

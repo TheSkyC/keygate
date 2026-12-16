@@ -232,6 +232,11 @@ func (h *AdminRiskHandler) createRestriction(c *gin.Context, req riskRestriction
 		"action": restriction.Action, "reason": restriction.Reason,
 		"expires_at": restriction.ExpiresAt, "source": restriction.Source,
 	})
+	h.dispatchRiskEvent(c, model.EventRiskRestrictionApplied, productID, map[string]any{
+		"restriction_id": restriction.ID, "subject_type": restriction.SubjectType,
+		"action": restriction.Action, "source": restriction.Source,
+		"status": restriction.Status, "expires_at": restriction.ExpiresAt,
+	})
 	response.Created(c, restriction)
 }
 
@@ -359,6 +364,10 @@ func (h *AdminRiskHandler) revokeRestriction(c *gin.Context, r *model.RiskRestri
 	h.auditRisk(c, productID, "risk_restriction", updated.ID, "risk_restriction_revoked", map[string]any{
 		"subject_type": updated.SubjectType, "subject_id": updated.SubjectID,
 		"action": updated.Action, "reason": reason,
+	})
+	h.dispatchRiskEvent(c, model.EventRiskRestrictionRevoked, productID, map[string]any{
+		"restriction_id": updated.ID, "subject_type": updated.SubjectType,
+		"action": updated.Action, "status": updated.Status, "revoked_at": updated.RevokedAt,
 	})
 	response.OK(c, updated)
 }

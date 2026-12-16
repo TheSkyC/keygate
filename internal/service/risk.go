@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand"
+	"strings"
 	"sync"
 	"time"
 
@@ -608,6 +609,36 @@ func ruleRetryAfter(result risk.EvaluationResult) int {
 		}
 	}
 	return min(seconds, 3600)
+}
+
+// DispatchAdminEvent sends a risk-workflow webhook without exposing
+// raw IPs, contact data, credentials or free-form investigation notes.
+// It is safe to call when the risk engine is disabled: the admin
+// workflow still exists, and delivery failures never fail the request.
+func (s *RiskService) DispatchAdminEvent(ctx context.Context, event, productID string, data map[string]any) {
+	if s == nil || s.webhook == nil || strings.TrimSpace(productID) == "" {
+		return
+	}
+	s.webhook.Dispatch(context.WithoutCancel(ctx), productID, event, sanitizeRiskWebhookData(data))
+}
+
+func sanitizeRiskWebhookData(data map[string]any) map[string]any {
+	out := make(map[string]any, len(data))
+	for key, value := range data {
+		normalized := strings.ToLower(strings.TrimSpace(key))
+		switch normalized {
+		case "ip_address", "peer_ip", "raw_ip", "email", "license_key", "token",
+			"password", "secret", "internal_reason", "context", "subject_id",
+			"reason", "note", "title", "summary", "resolution":
+			continue
+		}
+		if nested, ok := value.(map[string]any); ok {
+			out[key] = sanitizeRiskWebhookData(nested)
+			continue
+		}
+		out[key] = value
+	}
+	return out
 }
 
 func (s *RiskService) dispatchEventWebhook(ctx context.Context, ev *model.RiskEvent) {

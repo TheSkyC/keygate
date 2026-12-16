@@ -191,6 +191,10 @@ func (h *AdminRiskHandler) CreatePolicy(c *gin.Context) {
 		"priority": p.Priority, "mode": v.Mode, "rule_keys": riskPolicyRuleKeys(v.Rules),
 		"checksum": v.Checksum,
 	})
+	h.dispatchRiskEvent(c, model.EventRiskPolicyUpdated, productID, map[string]any{
+		"policy_id": p.ID, "scope_type": p.ScopeType, "version": v.Version,
+		"mode": v.Mode, "enabled": p.Enabled, "rule_keys": riskPolicyRuleKeys(v.Rules),
+	})
 	response.Created(c, p)
 }
 
@@ -335,6 +339,18 @@ func (h *AdminRiskHandler) UpdatePolicy(c *gin.Context) {
 		changes["checksum"] = version.Checksum
 	}
 	h.auditRisk(c, productID, "risk_policy", next.ID, "risk_policy_updated", changes)
+	versionNumber := int64(0)
+	mode := ""
+	if version != nil {
+		versionNumber = int64(version.Version)
+		mode = version.Mode
+	} else if next.ActiveVersion != nil {
+		mode = next.ActiveVersion.Mode
+	}
+	h.dispatchRiskEvent(c, model.EventRiskPolicyUpdated, productID, map[string]any{
+		"policy_id": next.ID, "scope_type": next.ScopeType, "version": versionNumber,
+		"mode": mode, "enabled": next.Enabled,
+	})
 	fresh, err := h.Store.FindRiskPolicy(c.Request.Context(), next.ID)
 	if err != nil {
 		response.Internal(c, err)
@@ -359,6 +375,9 @@ func (h *AdminRiskHandler) DeletePolicy(c *gin.Context) {
 	h.markPolicyCacheStale(c)
 	h.auditRisk(c, productID, "risk_policy", p.ID, "risk_policy_disabled", map[string]any{
 		"enabled": map[string]any{"from": p.Enabled, "to": false},
+	})
+	h.dispatchRiskEvent(c, model.EventRiskPolicyUpdated, productID, map[string]any{
+		"policy_id": p.ID, "scope_type": p.ScopeType, "enabled": false,
 	})
 	response.NoContent(c)
 }
