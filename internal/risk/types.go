@@ -110,39 +110,39 @@ type Condition struct {
 
 // PolicyBinding is one enabled policy and its active compiled version.
 type PolicyBinding struct {
-	PolicyID        string
-	PolicyVersionID string
-	PolicyName      string
-	ScopeType       string
-	ScopeID         string
-	Priority        int
-	Mode            string
-	Rules           []Rule
-	UpdatedAt       time.Time
+	PolicyID        string    `json:"policy_id"`
+	PolicyVersionID string    `json:"policy_version_id"`
+	PolicyName      string    `json:"policy_name"`
+	ScopeType       string    `json:"scope_type"`
+	ScopeID         string    `json:"scope_id"`
+	Priority        int       `json:"priority"`
+	Mode            string    `json:"mode"`
+	Rules           []Rule    `json:"rules"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // EffectiveRule is a rule after scope inheritance and same-key override.
 type EffectiveRule struct {
-	Rule            Rule
-	Mode            string
-	PolicyID        string
-	PolicyVersionID string
-	PolicyName      string
-	ScopeType       string
-	ScopeID         string
-	ScopeRank       int
-	Priority        int
+	Rule            Rule   `json:"rule"`
+	Mode            string `json:"mode"`
+	PolicyID        string `json:"policy_id"`
+	PolicyVersionID string `json:"policy_version_id"`
+	PolicyName      string `json:"policy_name"`
+	ScopeType       string `json:"scope_type"`
+	ScopeID         string `json:"scope_id"`
+	ScopeRank       int    `json:"scope_rank"`
+	Priority        int    `json:"priority"`
 }
 
 // RuleDefinition is the allowlisted vocabulary for one rule key. Fields
 // not listed here are rejected at policy save time.
 type RuleDefinition struct {
-	Key         string
-	Category    string
-	Subject     string
-	Description string
-	Fields      []string
-	Severity    string
+	Key         string   `json:"key"`
+	Category    string   `json:"category"`
+	Subject     string   `json:"subject"`
+	Description string   `json:"description"`
+	Fields      []string `json:"fields"`
+	Severity    string   `json:"severity"`
 }
 
 // RuleMatch is one explainable rule hit.
