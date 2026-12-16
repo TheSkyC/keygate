@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tabloy/keygate/internal/geoip"
 	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/risk"
 	"github.com/tabloy/keygate/internal/store"
@@ -251,5 +252,69 @@ func TestSanitizeRiskWebhookDataStripsSensitiveFields(t *testing.T) {
 	nested, _ := got["nested"].(map[string]any)
 	if _, ok := nested["subject_id"]; ok || nested["severity"] != "high" {
 		t.Fatalf("nested sanitization = %#v", nested)
+	}
+}
+
+type staticGeoProvider struct {
+	source  string
+	results map[string]geoip.Result
+}
+
+func (p staticGeoProvider) Lookup(ip string) (geoip.Result, bool) {
+	r, ok := p.results[ip]
+	return r, ok
+}
+func (p staticGeoProvider) Source() string  { return p.source }
+func (p staticGeoProvider) Available() bool { return true }
+
+func TestRiskGeoEnrichmentFeedsIPAndLicenseMetrics(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	const usIP, deIP = "203.0.113.31", "203.0.113.32"
+	seedLicenseIPSummary(t, s, lic.ID, usIP)
+	seedLicenseIPSummary(t, s, lic.ID, deIP)
+	if _, err := s.GetRiskIPProfile(ctx, usIP); err != nil {
+		t.Fatalf("create US IP profile: %v", err)
+	}
+	if _, err := s.GetRiskIPProfile(ctx, deIP); err != nil {
+		t.Fatalf("create DE IP profile: %v", err)
+	}
+	provider := staticGeoProvider{
+		source: "mmdb:test",
+		results: map[string]geoip.Result{
+			usIP: {CountryCode: "US", Region: "CA", ASN: "64512", Organization: "Example US", IsHosting: true},
+			deIP: {CountryCode: "DE", Region: "BE", ASN: "3320", Organization: "Example DE"},
+		},
+	}
+	rs := NewRiskService(RiskServiceConfig{
+		Store: s, Logger: slog.Default(), Enabled: true, DefaultMode: risk.ModeObserve,
+		RefreshInterval: time.Hour, Enricher: provider, EnrichmentTTL: 24 * time.Hour,
+	})
+	rs.enrichProfiles(ctx, []string{usIP, deIP}, 10)
+
+	profile, err := s.GetRiskIPProfile(ctx, usIP)
+	if err != nil {
+		t.Fatalf("load enriched profile: %v", err)
+	}
+	if profile.CountryCode != "US" || profile.Region != "CA" || profile.ASN != "64512" ||
+		profile.Organization != "Example US" || !profile.IsHosting ||
+		profile.ClassificationSource != "mmdb:test" || profile.EnrichedAt == nil {
+		t.Fatalf("enriched profile = %+v", profile)
+	}
+
+	metrics, err := s.RiskMetricsFor(ctx, store.RiskMetricQuery{
+		LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
+		IPAddress: usIP, LicenseCreated: lic.CreatedAt,
+		Windows: []string{"15m"}, RuleKeys: []string{"network.geo_context", "license.geo_change"},
+	})
+	if err != nil {
+		t.Fatalf("risk metrics: %v", err)
+	}
+	window := metrics["15m"]
+	if window["country_code"] != "US" || window["asn"] != "64512" ||
+		window["distinct_countries"] != 2 || window["distinct_regions"] != 2 {
+		t.Fatalf("geo metrics = %#v", window)
 	}
 }

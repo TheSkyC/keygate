@@ -307,6 +307,16 @@ each route requires.
   fails closed (`IP_UNAVAILABLE` when no usable IP is available,
   `IP_NOT_ALLOWED` on a miss), and the per-license device-seat single-IP
   check remains transactional and exact.
+- Local IP enrichment is optional and never calls an external service.
+  `RISK_ENRICHMENT_PROVIDER=mmdb` loads one `.mmdb` file or the `.mmdb`
+  files in `RISK_GEOLITE2_DB_PATH` (for example City plus ASN). The
+  background worker writes country, region, ASN, organization and local
+  network flags to the IP profile; its source is recorded as
+  `mmdb:<sha256>`. Missing databases, unreadable records and addresses
+  without a record leave fields empty and fail open. `country_code`, `asn`,
+  `organization`, `region` and the shared/trusted network flags are
+  available to `network.geo_context` and `license.geo_change`; neither is
+  a hard geo-block or a replacement for the CIDR allowlist.
 - `POST /license/deactivate` and `POST /license/floating/checkin` are
   exempt from dynamic restrictions so the risk engine cannot trap a
   customer's cleanup path. Device activation releases are still subject

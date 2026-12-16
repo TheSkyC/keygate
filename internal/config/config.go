@@ -123,17 +123,18 @@ type Config struct {
 	// The center is additive: disabling it leaves the existing license IP
 	// allowlist, device-seat IP limit and IP audit untouched. Policy templates
 	// default to observe, so no automatic blocking is enabled by deployment.
-	RiskCenterEnabled         bool
-	RiskDefaultMode           string
-	RiskEventRetentionDays    int
-	RiskDecisionRetentionDays int
-	RiskDecisionSampleRate    float64
-	RiskScoreHalfLifeHours    int
-	RiskPolicyRefreshInterval string
-	RiskEnrichmentProvider    string
-	RiskGeolite2DBPath        string
-	RiskRawIPInWebhooks       bool
-	RiskMaxContextBytes       int
+	RiskCenterEnabled          bool
+	RiskDefaultMode            string
+	RiskEventRetentionDays     int
+	RiskDecisionRetentionDays  int
+	RiskDecisionSampleRate     float64
+	RiskScoreHalfLifeHours     int
+	RiskPolicyRefreshInterval  string
+	RiskEnrichmentProvider     string
+	RiskGeolite2DBPath         string
+	RiskEnrichmentRefreshHours int
+	RiskRawIPInWebhooks        bool
+	RiskMaxContextBytes        int
 }
 
 func Load() (*Config, error) {
@@ -219,6 +220,7 @@ func Load() (*Config, error) {
 	cfg.RiskPolicyRefreshInterval = envOr("RISK_POLICY_REFRESH_INTERVAL", "5s")
 	cfg.RiskEnrichmentProvider = strings.ToLower(strings.TrimSpace(envOr("RISK_ENRICHMENT_PROVIDER", "none")))
 	cfg.RiskGeolite2DBPath = strings.TrimSpace(os.Getenv("RISK_GEOLITE2_DB_PATH"))
+	cfg.RiskEnrichmentRefreshHours = max(1, envIntOr("RISK_ENRICHMENT_REFRESH_HOURS", 24))
 	cfg.RiskRawIPInWebhooks = envBoolOr("RISK_RAW_IP_IN_WEBHOOKS", false)
 	cfg.RiskMaxContextBytes = max(256, envIntOr("RISK_MAX_CONTEXT_BYTES", 4096))
 

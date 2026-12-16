@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tabloy/keygate/internal/geoip"
 	"github.com/tabloy/keygate/internal/ippolicy"
 	"github.com/tabloy/keygate/internal/model"
 	"github.com/tabloy/keygate/internal/risk"
@@ -36,6 +37,8 @@ type RiskServiceConfig struct {
 	DecisionRetention  time.Duration
 	MaxContextBytes    int
 	RawIPInWebhooks    bool
+	Enricher           geoip.Provider
+	EnrichmentTTL      time.Duration
 }
 
 type RiskCache struct {
@@ -58,6 +61,8 @@ type RiskService struct {
 	decisionRetention time.Duration
 	maxContextBytes   int
 	rawIPInWebhooks   bool
+	enricher          geoip.Provider
+	enrichmentTTL     time.Duration
 
 	cacheMu   sync.RWMutex
 	refreshMu sync.Mutex
@@ -89,6 +94,9 @@ func NewRiskService(cfg RiskServiceConfig) *RiskService {
 	if cfg.MaxContextBytes <= 0 {
 		cfg.MaxContextBytes = 4096
 	}
+	if cfg.EnrichmentTTL <= 0 {
+		cfg.EnrichmentTTL = 24 * time.Hour
+	}
 	return &RiskService{
 		store: cfg.Store, webhook: cfg.Webhook, logger: cfg.Logger,
 		enabled: cfg.Enabled, defaultMode: cfg.DefaultMode,
@@ -96,6 +104,8 @@ func NewRiskService(cfg RiskServiceConfig) *RiskService {
 		refreshInterval: cfg.RefreshInterval, eventRetention: cfg.EventRetention,
 		decisionRetention: cfg.DecisionRetention, maxContextBytes: cfg.MaxContextBytes,
 		rawIPInWebhooks: cfg.RawIPInWebhooks,
+		enricher:        cfg.Enricher,
+		enrichmentTTL:   cfg.EnrichmentTTL,
 		obsCh:           make(chan store.RiskObservation, 2048),
 	}
 }
@@ -127,6 +137,9 @@ func (s *RiskService) Start(ctx context.Context) {
 	}
 	go s.observationLoop(ctx)
 	go s.maintenanceLoop(ctx)
+	if s.enrichmentAvailable() {
+		go s.enrichBackground(ctx, nil, 500)
+	}
 }
 
 func (s *RiskService) observationLoop(ctx context.Context) {
@@ -139,8 +152,20 @@ func (s *RiskService) observationLoop(ctx context.Context) {
 		}
 		flushCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		observedIPs := make(map[string]struct{})
+		for _, obs := range batch {
+			if ip, ok := ippolicy.Normalize(obs.IPAddress); ok {
+				observedIPs[ip] = struct{}{}
+			}
+		}
 		if err := s.store.RecordRiskObservations(flushCtx, batch); err != nil {
 			s.logger.Warn("risk observation flush failed", "count", len(batch), "error", err)
+		} else if len(observedIPs) > 0 && s.enrichmentAvailable() {
+			ips := make([]string, 0, len(observedIPs))
+			for ip := range observedIPs {
+				ips = append(ips, ip)
+			}
+			s.enrichProfiles(flushCtx, ips, 128)
 		}
 		batch = batch[:0]
 	}
@@ -174,6 +199,13 @@ func (s *RiskService) maintenanceLoop(ctx context.Context) {
 	defer housekeeping.Stop()
 	pruneTicker := time.NewTicker(time.Hour)
 	defer pruneTicker.Stop()
+	var enrichTicker *time.Ticker
+	var enrichC <-chan time.Time
+	if s.enrichmentAvailable() {
+		enrichTicker = time.NewTicker(5 * time.Minute)
+		defer enrichTicker.Stop()
+		enrichC = enrichTicker.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -189,6 +221,8 @@ func (s *RiskService) maintenanceLoop(ctx context.Context) {
 			if _, err := s.store.DeleteExpiredRiskEscalations(ctx); err != nil {
 				s.logger.Warn("risk escalation expiry failed", "error", err)
 			}
+		case <-enrichC:
+			s.enrichBackground(ctx, nil, 500)
 		case <-pruneTicker.C:
 			if _, err := s.store.PruneRiskCenter(ctx, s.eventRetention, s.decisionRetention); err != nil {
 				s.logger.Warn("risk center retention cleanup failed", "error", err)
@@ -254,6 +288,68 @@ func (s *RiskService) ensureCache(ctx context.Context) {
 	if err := s.RefreshCache(ctx); err != nil {
 		riskEngineErrors.Inc()
 		s.logger.Warn("risk center cache refresh failed; using previous cache", "error", err)
+	}
+}
+
+func (s *RiskService) enrichmentAvailable() bool {
+	return s != nil && s.enricher != nil && s.enricher.Available()
+}
+
+// Close releases an optional memory-mapped GeoIP provider. It is safe to
+// call more than once and never affects the risk service's database state.
+func (s *RiskService) Close() error {
+	if s == nil || s.enricher == nil {
+		return nil
+	}
+	if closer, ok := s.enricher.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
+func (s *RiskService) enrichBackground(parent context.Context, ips []string, limit int) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	s.enrichProfiles(ctx, ips, limit)
+}
+
+func (s *RiskService) enrichProfiles(ctx context.Context, ips []string, limit int) {
+	if !s.enrichmentAvailable() {
+		return
+	}
+	candidates, err := s.store.ListRiskIPsNeedingEnrichment(ctx, ips, limit)
+	if err != nil {
+		s.logger.Warn("risk IP enrichment candidate query failed; failing open", "error", err)
+		return
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	now := time.Now().UTC()
+	rows := make([]store.RiskIPEnrichment, 0, len(candidates))
+	for _, ip := range candidates {
+		result, _ := s.enricher.Lookup(ip)
+		row := store.RiskIPEnrichment{
+			IPAddress: ip, ClassificationSource: s.enricher.Source(),
+			EnrichedAt: now, EnrichmentExpiresAt: now.Add(s.enrichmentTTL),
+		}
+		if result.ASN != "" {
+			row.ASN = result.ASN
+		}
+		if result.Organization != "" {
+			row.Organization = result.Organization
+		}
+		if result.CountryCode != "" {
+			row.CountryCode = result.CountryCode
+		}
+		if result.Region != "" {
+			row.Region = result.Region
+		}
+		row.IsHosting, row.IsProxy, row.IsVPN, row.IsTor = result.IsHosting, result.IsProxy, result.IsVPN, result.IsTor
+		rows = append(rows, row)
+	}
+	if err := s.store.ApplyRiskIPEnrichments(ctx, rows); err != nil {
+		s.logger.Warn("risk IP enrichment update failed; failing open", "count", len(rows), "error", err)
 	}
 }
 

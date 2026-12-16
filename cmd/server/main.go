@@ -29,6 +29,7 @@ import (
 	"github.com/tabloy/keygate/internal/config"
 	"github.com/tabloy/keygate/internal/crypto"
 	"github.com/tabloy/keygate/internal/emergency"
+	"github.com/tabloy/keygate/internal/geoip"
 	"github.com/tabloy/keygate/internal/handler"
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/middleware"
@@ -287,6 +288,20 @@ func main() {
 		riskRefresh = 5 * time.Second
 	}
 	emergencySvc := service.NewEmergencyService(db, logger)
+	var geoProvider geoip.Provider = geoip.Disabled{}
+	switch cfg.RiskEnrichmentProvider {
+	case "", "none":
+	case "mmdb":
+		provider, err := geoip.Open(cfg.RiskGeolite2DBPath)
+		if err != nil {
+			logger.Warn("local GeoIP enrichment unavailable; continuing fail-open", "error", err)
+		} else {
+			geoProvider = provider
+		}
+	default:
+		logger.Warn("unknown RISK_ENRICHMENT_PROVIDER; local GeoIP disabled",
+			"value", cfg.RiskEnrichmentProvider)
+	}
 	riskSvc := service.NewRiskService(service.RiskServiceConfig{
 		Store: db, Webhook: webhookSvc, Logger: logger,
 		Enabled: cfg.RiskCenterEnabled, DefaultMode: cfg.RiskDefaultMode,
@@ -296,7 +311,9 @@ func main() {
 		EventRetention:     time.Duration(cfg.RiskEventRetentionDays) * 24 * time.Hour,
 		DecisionRetention:  time.Duration(cfg.RiskDecisionRetentionDays) * 24 * time.Hour,
 		MaxContextBytes:    cfg.RiskMaxContextBytes, RawIPInWebhooks: cfg.RiskRawIPInWebhooks,
+		Enricher: geoProvider, EnrichmentTTL: time.Duration(cfg.RiskEnrichmentRefreshHours) * time.Hour,
 	})
+	defer func() { _ = riskSvc.Close() }()
 	emailSvc.SetBaseURL(cfg.BaseURL)
 	// LICENSE_SIGNING_KEY is a 32-byte ed25519 seed in hex. Parsed
 	// once here so an invalid value fails fast at startup rather

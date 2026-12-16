@@ -182,6 +182,14 @@ info:
       hardware serial or raw fingerprint. Webhooks, logs and exports do
       not contain License Keys, signing tokens, passwords or full email
       addresses; exports omit internal context and internal reason text.
+    - Local IP metadata enrichment is optional and local-only. With
+      `RISK_ENRICHMENT_PROVIDER=mmdb`, one `.mmdb` file or all `.mmdb`
+      files in `RISK_GEOLITE2_DB_PATH` are loaded into the background
+      worker; source is recorded as `mmdb:<sha256>`. Missing or unreadable
+      metadata fails open, and no external geo service is contacted.
+      `country_code`, `asn`, `organization`, `region`, `is_hosting`,
+      `is_proxy`, `is_vpn` and `is_tor` are policy inputs, not hard
+      geo-blocking controls.
     - Webhook event payloads use an IP hash by default. The raw IP is
       included only when the operator explicitly sets
       `RISK_RAW_IP_IN_WEBHOOKS=true`; workflow events for triage, cases,

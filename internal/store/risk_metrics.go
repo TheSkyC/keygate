@@ -392,6 +392,20 @@ func (s *Store) RiskMetricsFor(ctx context.Context, q RiskMetricQuery) (risk.Met
 				out[w]["is_proxy"] = profile.IsProxy
 				out[w]["is_vpn"] = profile.IsVPN
 				out[w]["is_tor"] = profile.IsTor
+				// Local GeoIP metadata is optional. Omit empty strings so
+				// a policy condition cannot treat missing data as a match.
+				if profile.ASN != "" {
+					out[w]["asn"] = profile.ASN
+				}
+				if profile.Organization != "" {
+					out[w]["organization"] = profile.Organization
+				}
+				if profile.CountryCode != "" {
+					out[w]["country_code"] = profile.CountryCode
+				}
+				if profile.Region != "" {
+					out[w]["region"] = profile.Region
+				}
 			}
 		}
 		for _, w := range windows {
@@ -452,20 +466,50 @@ func (s *Store) RiskMetricsFor(ctx context.Context, q RiskMetricQuery) (risk.Met
 		if err := s.DB.NewRaw(`SELECT ip_address, last_seen_at FROM license_ip_summary WHERE license_id = ?`, q.LicenseID).Scan(ctx, &rows); err != nil {
 			return nil, err
 		}
+		var geoByIP map[string]model.RiskIPProfile
+		if hasAnyRule(q.RuleKeys, "license.geo_change") && len(rows) > 0 {
+			addresses := make([]string, 0, len(rows))
+			for _, r := range rows {
+				addresses = append(addresses, r.IPAddress)
+			}
+			var profiles []model.RiskIPProfile
+			if err := s.DB.NewSelect().Model(&profiles).
+				Where("ip_address IN (?)", bun.List(addresses)).Scan(ctx); err != nil {
+				return nil, err
+			}
+			geoByIP = make(map[string]model.RiskIPProfile, len(profiles))
+			for _, p := range profiles {
+				geoByIP[p.IPAddress] = p
+			}
+		}
 		for _, w := range windows {
 			since := now.Add(-windowDuration(w))
 			ips := make(map[string]struct{})
 			subnets := make(map[string]struct{})
+			countries := make(map[string]struct{})
+			regions := make(map[string]struct{})
 			for _, r := range rows {
 				if r.LastSeenAt.Before(since) {
 					continue
 				}
 				ips[r.IPAddress] = struct{}{}
 				subnets[subnetKey(r.IPAddress)] = struct{}{}
+				if p, ok := geoByIP[r.IPAddress]; ok {
+					if p.CountryCode != "" {
+						countries[p.CountryCode] = struct{}{}
+					}
+					if p.Region != "" {
+						regions[p.Region] = struct{}{}
+					}
+				}
 			}
 			out[w]["distinct_ips"] = len(ips)
 			out[w]["distinct_subnets"] = len(subnets)
 			out[w]["ip_changes"] = max(0, len(ips)-1)
+			if hasAnyRule(q.RuleKeys, "license.geo_change") {
+				out[w]["distinct_countries"] = len(countries)
+				out[w]["distinct_regions"] = len(regions)
+			}
 		}
 	}
 

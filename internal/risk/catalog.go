@@ -78,6 +78,21 @@ var catalog = map[string]RuleDefinition{
 		Fields:      []string{"is_hosting", "is_proxy", "is_vpn", "is_tor"},
 		Severity:    SeverityLow,
 	},
+	"network.geo_context": {
+		Key: "network.geo_context", Category: "network", Subject: SubjectIP,
+		Description: "IP location or network operator matches a policy condition",
+		Fields: []string{
+			"country_code", "asn", "organization", "region",
+			"is_hosting", "is_proxy", "is_vpn", "is_tor",
+		},
+		Severity: SeverityLow,
+	},
+	"license.geo_change": {
+		Key: "license.geo_change", Category: "network", Subject: SubjectLicense,
+		Description: "One license appears from multiple countries or regions",
+		Fields:      []string{"distinct_countries", "distinct_regions", "distinct_ips", "license_age_minutes"},
+		Severity:    SeverityMedium,
+	},
 	"license.new_and_multipoint": {
 		Key: "license.new_and_multipoint", Category: "license", Subject: SubjectLicense,
 		Description: "New license used from multiple IPs/devices at once",
@@ -115,7 +130,8 @@ var catalogOrder = []string{
 	"ip.seat_claim_burst", "license.new_device_burst", "seat.churn",
 	"device.multi_license", "device.ip_volatility", "ip.verify_fail_burst",
 	"license.verify_fail_burst", "license.activation_burst",
-	"network.hosting_or_proxy", "license.new_and_multipoint",
+	"network.hosting_or_proxy", "network.geo_context", "license.geo_change",
+	"license.new_and_multipoint",
 	"seat.transfer_burst", "ip.seat_transfer_burst", "license.device_churn",
 	"device.multi_license_transfer",
 }
