@@ -1101,7 +1101,7 @@ export function RiskPoliciesTab({ productId }: { productId: string }) {
                         )}
                         {policy.active_version && (
                           <p className="mt-1 text-xs text-muted-foreground">
-                            {t("risk.ruleCount", { count: policy.active_version.rules.length })}
+                            {t("risk.ruleCount", { count: policy.active_version.rules?.length ?? 0 })}
                           </p>
                         )}
                       </DataTableCell>

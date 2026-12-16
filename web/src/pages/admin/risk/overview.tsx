@@ -66,7 +66,14 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
     )
   }
 
-  const trend = data.trend.map((point) => ({
+  // Older API builds could serialize an empty nested list as null. Keep the
+  // dashboard renderable during a rolling deploy or if a proxy strips a field.
+  const trendPoints = data.trend ?? []
+  const topLicenses = data.top_licenses ?? []
+  const topRules = data.top_rules ?? []
+  const topIPs = data.top_ips ?? []
+  const recentEvents = data.recent_events ?? []
+  const trend = trendPoints.map((point) => ({
     ...point,
     day: new Date(point.date).toLocaleDateString(dateLocale(), {
       month: "short",
@@ -181,10 +188,8 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
                 </DataTableRow>
               </DataTableHeader>
               <DataTableBody>
-                {data.top_licenses.length === 0 && (
-                  <DataTableEmpty colSpan={4} message={t("risk.overview.noTopLicenses")} />
-                )}
-                {data.top_licenses.map((row) => (
+                {topLicenses.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopLicenses")} />}
+                {topLicenses.map((row) => (
                   <DataTableRow key={row.license_id}>
                     <DataTableCell>
                       <Link
@@ -224,8 +229,8 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
                 </DataTableRow>
               </DataTableHeader>
               <DataTableBody>
-                {data.top_rules.length === 0 && <DataTableEmpty colSpan={2} message={t("risk.overview.noTopRules")} />}
-                {data.top_rules.map((row) => (
+                {topRules.length === 0 && <DataTableEmpty colSpan={2} message={t("risk.overview.noTopRules")} />}
+                {topRules.map((row) => (
                   <DataTableRow key={row.rule_key}>
                     <DataTableCell>
                       <code className="text-xs">{row.rule_key}</code>
@@ -256,8 +261,8 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
                 </DataTableRow>
               </DataTableHeader>
               <DataTableBody>
-                {data.top_ips.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopIPs")} />}
-                {data.top_ips.map((row) => (
+                {topIPs.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopIPs")} />}
+                {topIPs.map((row) => (
                   <DataTableRow key={row.ip_address}>
                     <DataTableCell>
                       <code className="text-xs">{row.ip_address}</code>
@@ -290,10 +295,10 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
                 </DataTableRow>
               </DataTableHeader>
               <DataTableBody>
-                {data.recent_events.length === 0 && (
+                {recentEvents.length === 0 && (
                   <DataTableEmpty colSpan={4} message={t("risk.overview.noRecentEvents")} />
                 )}
-                {data.recent_events.map((event) => (
+                {recentEvents.map((event) => (
                   <DataTableRow key={event.id}>
                     <DataTableCell>
                       <Badge className={severityTone(event.severity)}>{label(t, "severity", event.severity)}</Badge>
