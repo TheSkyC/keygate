@@ -289,7 +289,7 @@ func (s *Store) ListRiskEvents(ctx context.Context, f RiskEventFilter) ([]*model
 	q = applySort(q, f.Sort, "risk_event.id")
 	var out []*model.RiskEvent
 	err = q.Offset(f.Offset).Limit(f.Limit).Scan(ctx, &out)
-	return out, total, err
+	return ensureSlice(out), total, err
 }
 
 func (s *Store) FindRiskEvent(ctx context.Context, id string) (*model.RiskEvent, error) {
@@ -975,7 +975,11 @@ func (s *Store) RiskOverview(ctx context.Context, productID string) (*RiskOvervi
 	if err != nil {
 		return nil, err
 	}
-	out.RecentEvents = events
+	out.Trend = ensureSlice(out.Trend)
+	out.TopLicenses = ensureSlice(out.TopLicenses)
+	out.TopIPs = ensureSlice(out.TopIPs)
+	out.TopRules = ensureSlice(out.TopRules)
+	out.RecentEvents = ensureSlice(events)
 	return out, nil
 }
 
@@ -998,6 +1002,13 @@ func (s *Store) ListLicenseRiskTimeline(ctx context.Context, licenseID string, l
 		Where("license_id = ?", licenseID).
 		OrderExpr("last_seen_at DESC, id DESC").Limit(limit).Scan(ctx)
 	return out, err
+}
+
+func ensureSlice[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
 }
 
 func uniqueStrings(in []string) []string {

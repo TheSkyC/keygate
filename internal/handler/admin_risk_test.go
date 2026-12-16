@@ -99,6 +99,27 @@ func waitRiskAudit(t *testing.T, f *apiFixture, entity, entityID, action string)
 	return nil
 }
 
+func TestRiskOverviewUsesArraysForEmptyCollections(t *testing.T) {
+	f := newAPIFixture(t)
+	h := newRiskHandlerForTest(f)
+	bound := &model.APIKey{ProductID: f.prodA.ID, Scopes: []string{model.ScopeRiskRead}}
+
+	code, out := f.call(h.Overview, http.MethodGet, "/admin/risk/overview", "", bound)
+	if code != http.StatusOK {
+		t.Fatalf("overview = %d %v", code, out)
+	}
+	data := riskData(t, out)
+	for _, key := range []string{"trend", "top_licenses", "top_ips", "top_rules", "recent_events"} {
+		items, ok := data[key].([]any)
+		if !ok {
+			t.Fatalf("overview %s = %T %#v, want JSON array", key, data[key], data[key])
+		}
+		if len(items) != 0 {
+			t.Fatalf("overview %s = %#v, want empty array", key, items)
+		}
+	}
+}
+
 func TestRiskPolicyVersionsScopesAndValidation(t *testing.T) {
 	f := newAPIFixture(t)
 	h := newRiskHandlerForTest(f)
