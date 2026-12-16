@@ -84,6 +84,30 @@ var catalog = map[string]RuleDefinition{
 		Fields:      []string{"license_age_minutes", "distinct_ips", "distinct_devices"},
 		Severity:    SeverityHigh,
 	},
+	"seat.transfer_burst": {
+		Key: "seat.transfer_burst", Category: "seat", Subject: SubjectLicense,
+		Description: "Repeated device releases for one license",
+		Fields:      []string{"transfers", "transfer_attempts", "transfer_denied_count", "distinct_devices", "distinct_ips", "seat_revocations"},
+		Severity:    SeverityMedium,
+	},
+	"ip.seat_transfer_burst": {
+		Key: "ip.seat_transfer_burst", Category: "seat", Subject: SubjectIP,
+		Description: "Device releases across multiple licenses from one IP",
+		Fields:      []string{"transfers", "transfer_attempts", "transfer_denied_count", "distinct_licenses", "distinct_devices"},
+		Severity:    SeverityHigh,
+	},
+	"license.device_churn": {
+		Key: "license.device_churn", Category: "device", Subject: SubjectLicense,
+		Description: "High device and seat turnover on one license",
+		Fields:      []string{"transfers", "seat_revocations", "seat_claims", "distinct_devices"},
+		Severity:    SeverityMedium,
+	},
+	"device.multi_license_transfer": {
+		Key: "device.multi_license_transfer", Category: "device", Subject: SubjectDevice,
+		Description: "One device reference released across multiple licenses",
+		Fields:      []string{"transfers", "transfer_attempts", "distinct_licenses"},
+		Severity:    SeverityMedium,
+	},
 }
 
 var catalogOrder = []string{
@@ -92,6 +116,8 @@ var catalogOrder = []string{
 	"device.multi_license", "device.ip_volatility", "ip.verify_fail_burst",
 	"license.verify_fail_burst", "license.activation_burst",
 	"network.hosting_or_proxy", "license.new_and_multipoint",
+	"seat.transfer_burst", "ip.seat_transfer_burst", "license.device_churn",
+	"device.multi_license_transfer",
 }
 
 var allowedWindows = map[string]bool{

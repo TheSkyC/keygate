@@ -1366,6 +1366,8 @@ func main() {
 		riskRead.GET("/licenses/:id/risk/timeline", adminRiskH.GetLicenseRiskTimeline)
 		riskRead.GET("/risk/guardrails", adminRiskH.ListGuardrails)
 		riskRead.GET("/risk/escalations", adminRiskH.ListEscalations)
+		riskRead.GET("/risk/device-transfer-policies", adminRiskH.ListDeviceTransferPolicies)
+		riskRead.GET("/risk/device-transfers", adminRiskH.ListDeviceTransfers)
 		riskCatalog.GET("/risk/catalog", adminRiskH.RuleCatalog)
 
 		riskWrite.POST("/risk/events/:id/ack", riskIdem, adminRiskH.AckEvent)
@@ -1394,6 +1396,8 @@ func main() {
 		riskPolicy.DELETE("/risk/network-labels/:id", adminRiskH.DeleteNetworkLabel)
 		riskPolicy.PUT("/risk/guardrails", adminRiskH.UpsertGuardrail)
 		riskPolicy.DELETE("/risk/guardrails", adminRiskH.DeleteGuardrail)
+		riskPolicy.PUT("/risk/device-transfer-policies", adminRiskH.UpsertDeviceTransferPolicy)
+		riskPolicy.DELETE("/risk/device-transfer-policies", adminRiskH.DeleteDeviceTransferPolicy)
 
 		riskSignal.POST("/risk/signals", riskIdem, adminRiskH.CreateSignal)
 

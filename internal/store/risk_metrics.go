@@ -159,7 +159,7 @@ func (s *Store) RecordRiskObservations(ctx context.Context, observations []RiskO
 				}
 			}
 		}
-		if op == risk.OperationDeactivate && obs.LicenseID != "" {
+		if op == risk.OperationDeactivate && obs.LicenseID != "" && outcome == model.IPOutcomeAllowed {
 			scopes = append(scopes, struct{ kind, id string }{risk.SubjectLicense, obs.LicenseID})
 			addMetric(at, risk.SubjectLicense, obs.LicenseID, "seat_revocations", 1)
 		}
@@ -353,9 +353,12 @@ func (s *Store) RiskMetricsFor(ctx context.Context, q RiskMetricQuery) (risk.Met
 	}
 	for _, w := range windows {
 		out[w] = map[string]any{
-			"license_age_minutes": ageMinutes,
-			"is_trusted_egress":   false,
-			"is_shared_network":   false,
+			"license_age_minutes":   ageMinutes,
+			"is_trusted_egress":     false,
+			"is_shared_network":     false,
+			"transfers":             int64(0),
+			"transfer_attempts":     int64(0),
+			"transfer_denied_count": int64(0),
 		}
 	}
 	if len(windows) == 0 {
@@ -567,11 +570,116 @@ func (s *Store) RiskMetricsFor(ctx context.Context, q RiskMetricQuery) (risk.Met
 		}
 	}
 
+	// Device-transfer policy journal feeds the transfer rules. Run only
+	// when a caller actually references one of those rules so ordinary
+	// verification traffic pays no extra queries.
+	if q.RuleKeys != nil && hasAnyRule(q.RuleKeys,
+		"seat.transfer_burst", "ip.seat_transfer_burst",
+		"license.device_churn", "device.multi_license_transfer",
+	) {
+		if err := s.addDeviceTransferMetrics(ctx, q, windows, now, out); err != nil {
+			return nil, err
+		}
+	}
+
 	// Latest accepted custom signal in each window.
 	if err := s.addCustomSignalMetrics(ctx, q, windows, now, out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func hasAnyRule(keys []string, wanted ...string) bool {
+	for _, key := range keys {
+		for _, candidate := range wanted {
+			if key == candidate {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mergeMetricMax(metrics map[string]any, key string, value int64) {
+	metrics[key] = max(int64(metricInt(metrics[key])), value)
+}
+
+func (s *Store) addDeviceTransferMetrics(ctx context.Context, q RiskMetricQuery, windows []string, now time.Time, out risk.MetricsByWindow) error {
+	for _, w := range windows {
+		since := now.Add(-windowDuration(w))
+		metrics := out[w]
+		if q.LicenseID != "" {
+			var agg struct {
+				Transfers       int64 `bun:"transfers"`
+				Attempts        int64 `bun:"attempts"`
+				Denied          int64 `bun:"denied"`
+				DistinctDevices int64 `bun:"distinct_devices"`
+				DistinctIPs     int64 `bun:"distinct_ips"`
+			}
+			if err := s.DB.NewRaw(`SELECT
+				COUNT(*) FILTER (WHERE decision = 'allowed') AS transfers,
+				COUNT(*) AS attempts,
+				COUNT(*) FILTER (WHERE decision <> 'allowed') AS denied,
+				COUNT(DISTINCT device_ref) FILTER (WHERE decision = 'allowed' AND device_ref <> '') AS distinct_devices,
+				COUNT(DISTINCT ip_address) FILTER (WHERE decision = 'allowed' AND ip_address <> '') AS distinct_ips
+				FROM device_transfer_events
+				WHERE license_id = ? AND created_at >= ?`, q.LicenseID, since).Scan(ctx, &agg); err != nil {
+				return err
+			}
+			mergeMetricMax(metrics, "transfers", agg.Transfers)
+			mergeMetricMax(metrics, "transfer_attempts", agg.Attempts)
+			mergeMetricMax(metrics, "transfer_denied_count", agg.Denied)
+			mergeMetricMax(metrics, "distinct_devices", agg.DistinctDevices)
+			mergeMetricMax(metrics, "distinct_ips", agg.DistinctIPs)
+		}
+		if ip, ok := ippolicy.Normalize(q.IPAddress); ok && ip != "" {
+			var agg struct {
+				Transfers        int64 `bun:"transfers"`
+				Attempts         int64 `bun:"attempts"`
+				Denied           int64 `bun:"denied"`
+				DistinctLicenses int64 `bun:"distinct_licenses"`
+				DistinctDevices  int64 `bun:"distinct_devices"`
+			}
+			if err := s.DB.NewRaw(`SELECT
+				COUNT(*) FILTER (WHERE decision = 'allowed') AS transfers,
+				COUNT(*) AS attempts,
+				COUNT(*) FILTER (WHERE decision <> 'allowed') AS denied,
+				COUNT(DISTINCT license_id) FILTER (WHERE decision = 'allowed') AS distinct_licenses,
+				COUNT(DISTINCT device_ref) FILTER (WHERE decision = 'allowed' AND device_ref <> '') AS distinct_devices
+				FROM device_transfer_events
+				WHERE ip_address = ? AND created_at >= ?`, ip, since).Scan(ctx, &agg); err != nil {
+				return err
+			}
+			mergeMetricMax(metrics, "transfers", agg.Transfers)
+			mergeMetricMax(metrics, "transfer_attempts", agg.Attempts)
+			mergeMetricMax(metrics, "transfer_denied_count", agg.Denied)
+			mergeMetricMax(metrics, "distinct_licenses", agg.DistinctLicenses)
+			mergeMetricMax(metrics, "distinct_devices", agg.DistinctDevices)
+		}
+		if q.ProductID != "" && q.DeviceRef != "" {
+			var agg struct {
+				Transfers        int64 `bun:"transfers"`
+				Attempts         int64 `bun:"attempts"`
+				Denied           int64 `bun:"denied"`
+				DistinctLicenses int64 `bun:"distinct_licenses"`
+			}
+			if err := s.DB.NewRaw(`SELECT
+				COUNT(*) FILTER (WHERE decision = 'allowed') AS transfers,
+				COUNT(*) AS attempts,
+				COUNT(*) FILTER (WHERE decision <> 'allowed') AS denied,
+				COUNT(DISTINCT license_id) FILTER (WHERE decision = 'allowed') AS distinct_licenses
+				FROM device_transfer_events
+				WHERE product_id = ? AND device_ref = ? AND created_at >= ?`,
+				q.ProductID, q.DeviceRef, since).Scan(ctx, &agg); err != nil {
+				return err
+			}
+			mergeMetricMax(metrics, "transfers", agg.Transfers)
+			mergeMetricMax(metrics, "transfer_attempts", agg.Attempts)
+			mergeMetricMax(metrics, "transfer_denied_count", agg.Denied)
+			mergeMetricMax(metrics, "distinct_licenses", agg.DistinctLicenses)
+		}
+	}
+	return nil
 }
 
 func riskLabelApplies(l *model.RiskIPLabel, productID, planID, licenseID string) bool {

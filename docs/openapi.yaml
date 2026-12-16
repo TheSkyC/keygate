@@ -158,6 +158,23 @@ info:
       be revoked with an audited reason. The risk center never changes
       `licenses.status`; it does not automatically suspend, revoke or
       permanently ban a license.
+    - Guardrails can block invalid automatic or manual restrictions for
+      inactive licences, protect newly activated licences, cap automatic
+      restriction duration, and require an audited reason for a manual
+      override. Escalation counters are isolated by subject, rule and
+      operation and expire after their reset period; neither feature
+      changes `licenses.status`.
+    - Emergency switches are a separate system-admin-only control plane.
+      Each pause names one allowlisted operation, requires a reason and
+      expires in 1-1440 minutes. The control plane never pauses all
+      operations implicitly and stays open before its first successful
+      load; an active pause returns `503 SERVICE_PAUSED` with
+      `Retry-After`.
+    - Device-transfer policies are scoped `system -> product -> plan ->
+      license` and control device activation release, cooldown and
+      quota. They never change expiry or billing entitlement. Every
+      device release attempt is journaled for administrators with only
+      the non-reversible device reference and normalized IP.
     - Raw IPs and device references are administrator-only. Device
       profiles use the existing non-reversible device reference, never a
       hardware serial or raw fingerprint. Webhooks, logs and exports do
@@ -189,10 +206,15 @@ info:
     `RISK_RESTRICTION_INACTIVE` (409),
     `RISK_RESTRICTION_CONFLICT` (409), `RISK_IP_NOT_FOUND` (404),
     `INVALID_RISK_RULE` (400), `INVALID_RISK_SCOPE` (400),
-    `INVALID_RISK_SIGNAL` (400), `INVALID_IP` (400) and
-    `IDEMPOTENCY_KEY_REQUIRED` (400). A `risk:*` error never discloses
-    another product's records or the rule thresholds behind a public
-    decision.
+    `INVALID_RISK_SIGNAL` (400), `INVALID_IP` (400),
+    `DEVICE_TRANSFER_DISABLED` (403),
+    `DEVICE_TRANSFER_REVIEW_REQUIRED` (403),
+    `DEVICE_TRANSFER_COOLDOWN` (429 with `Retry-After`),
+    `DEVICE_TRANSFER_LIMIT` (429 with `Retry-After`),
+    `DEVICE_TRANSFER_POLICY_NOT_FOUND` (404), `SERVICE_PAUSED` (503 with
+    `Retry-After`) and `IDEMPOTENCY_KEY_REQUIRED` (400). A `risk:*` error
+    never discloses another product's records or the rule thresholds
+    behind a public decision.
 
     ## Idempotency
 
@@ -747,7 +769,10 @@ paths:
         devices; another device answers as an unknown key would.
         `identifier` is trimmed first; blank or longer than 256 bytes is
         refused with 400. This endpoint is exempt from the license IP
-        allowlist so customers can always release devices.
+        allowlist so customers can always release devices. Device
+        activations are also checked against the effective device-transfer
+        policy; the activation is removed only when the transfer is
+        allowed. A refusal keeps the activation intact.
       requestBody:
         required: true
         content:
@@ -776,6 +801,14 @@ paths:
                       status: { type: string, enum: [deactivated] }
         "400":
           description: "`BAD_REQUEST`: missing fields, blank or too long identifier"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: |
+            `DEVICE_TRANSFER_DISABLED`: transfers are disabled for the
+            effective scope. `DEVICE_TRANSFER_REVIEW_REQUIRED`: the quota
+            is exhausted and the policy asks for review.
+            `DEVICE_TRANSFER_BLOCKED`: another policy refusal. The
+            activation remains active in all three cases.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: |
@@ -7630,6 +7663,336 @@ paths:
         "404": { description: "`RISK_LABEL_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /admin/risk/guardrails:
+    get:
+      tags: [Admin Risk]
+      summary: List risk guardrails
+      description: Configured guardrails plus the effective and default values for the selected scope. Guardrails never change license lifecycle state.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: plan_id, in: query, schema: { type: string, format: uuid } }
+        - { name: license_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Guardrails and effective values
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskGuardrailList" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Admin Risk]
+      summary: Upsert a risk guardrail
+      description: Replaces one complete scope row. Omitted fields are rejected.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskGuardrailInput" }
+      responses:
+        "200":
+          description: Guardrail saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskGuardrail" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Admin Risk]
+      summary: Delete a risk guardrail override
+      description: Restores inherited values; built-in defaults remain active.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - { name: scope_type, in: query, required: true, schema: { $ref: "#/components/schemas/RiskScopeType" } }
+        - { name: scope_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Guardrail deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean, example: true }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_GUARDRAIL_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/escalations:
+    get:
+      tags: [Admin Risk]
+      summary: List progressive risk escalation states
+      description: Reconstructible counter buckets grouped by subject, rule and operation. These do not alter license lifecycle status.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: subject_type, in: query, schema: { type: string, enum: [license, ip, device] } }
+        - { name: subject_id, in: query, schema: { type: string } }
+        - { name: rule_key, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: operation, in: query, schema: { type: string, enum: [activate, verify, seat_claim, usage, entitlement, floating_checkout, floating_heartbeat, download, feed, auth_failure] } }
+        - { name: active_only, in: query, schema: { type: boolean, default: true } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Escalation states
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEscalationList" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/escalations/reset:
+    post:
+      tags: [Admin Risk]
+      summary: Reset an escalation bucket
+      description: Clears the counter bucket and can optionally revoke the automatic restriction it produced. Both actions are audited.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskEscalationResetInput" }
+      responses:
+        "200":
+          description: Escalation reset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEscalationResetResult" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { description: "`PRODUCT_SCOPE_MISMATCH`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "`LICENSE_NOT_FOUND` or `RISK_ESCALATION_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/emergency-switches:
+    get:
+      tags: [Admin Risk]
+      summary: List emergency switches
+      description: Independent, time-bounded operation pauses. Only a system administrator may manage them.
+      x-required-scopes: [admin]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - { name: operation, in: query, schema: { $ref: "#/components/schemas/EmergencySwitchOperation" } }
+        - { name: active_only, in: query, schema: { type: boolean, default: false } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Emergency switches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/EmergencySwitchList" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Admin Risk]
+      summary: Pause one operation domain
+      description: "Requires an explicit reason, a 1-1440 minute expiry and `confirm: true`. At most one active switch exists per operation."
+      x-required-scopes: [admin]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmergencySwitchActivateInput" }
+      responses:
+        "201":
+          description: Operation paused
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/EmergencySwitch" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "409": { description: "`EMERGENCY_SWITCH_ACTIVE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/emergency-switches/{id}/revoke:
+    post:
+      tags: [Admin Risk]
+      summary: Resume a paused operation
+      x-required-scopes: [admin]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmergencySwitchRevokeInput" }
+      responses:
+        "200":
+          description: Operation resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/EmergencySwitch" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`EMERGENCY_SWITCH_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`EMERGENCY_SWITCH_INACTIVE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/device-transfer-policies:
+    get:
+      tags: [Admin Risk]
+      summary: List device-transfer policies
+      description: Policies govern device-seat release eligibility, cooldown and quota. They never modify licence expiry or billing entitlements.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: plan_id, in: query, schema: { type: string, format: uuid } }
+        - { name: license_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Transfer policies and effective values
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceTransferPolicyList" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Admin Risk]
+      summary: Upsert a device-transfer policy
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceTransferPolicyInput" }
+      responses:
+        "200":
+          description: Policy saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/DeviceTransferPolicy" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Admin Risk]
+      summary: Delete a device-transfer policy
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - { name: scope_type, in: query, required: true, schema: { $ref: "#/components/schemas/RiskScopeType" } }
+        - { name: scope_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Policy deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      deleted: { type: boolean, example: true }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`DEVICE_TRANSFER_POLICY_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/device-transfers:
+    get:
+      tags: [Admin Risk]
+      summary: List device-transfer attempts
+      description: Admin-only journal of allowed, denied and review-required device release attempts. Device references are non-reversible.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: license_id, in: query, schema: { type: string, format: uuid } }
+        - { name: decision, in: query, schema: { $ref: "#/components/schemas/DeviceTransferDecision" } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Device transfer attempts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      transfers:
+                        type: array
+                        items: { $ref: "#/components/schemas/DeviceTransferEvent" }
+                      total: { type: integer }
+                      limit: { type: integer }
+                      offset: { type: integer }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /admin/risk/policies:
     get:
       tags: [Admin Risk]
@@ -9437,7 +9800,9 @@ components:
         `LOCKED_OUT`: this IP is locked out after repeated failed license
         calls; `Retry-After` and `details.retry_after` give the seconds
         to wait. `RATE_LIMITED`: too many requests from this IP
-        (`Retry-After: 60`).
+        (`Retry-After: 60`). On deactivation, `DEVICE_TRANSFER_COOLDOWN`
+        and `DEVICE_TRANSFER_LIMIT` also include `Retry-After` and
+        `details.retry_after` for the effective policy window.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     IdempotencyBodyTooLarge:
       description: "`BODY_TOO_LARGE`: sent with an `Idempotency-Key`, the body is over 256 KiB"
@@ -10795,6 +11160,223 @@ components:
             enum: [observe, notify, throttle, require_review, block_activation, block_seat_claim, block_verify, block_download]
           description: The UI-facing action vocabulary. `create_event` is also accepted in rules as an observe-equivalent alias.
 
+    RiskGuardrail:
+      type: object
+      required: [scope_type, scope_id, protect_inactive, new_license_protection_minutes, max_auto_duration_minutes, allow_manual_override, created_at, updated_at]
+      properties:
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        protect_inactive: { type: boolean }
+        new_license_protection_minutes: { type: integer, minimum: 0, maximum: 43200 }
+        max_auto_duration_minutes: { type: integer, minimum: 1, maximum: 129600 }
+        allow_manual_override: { type: boolean }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RiskGuardrailInput:
+      type: object
+      required: [scope_type, scope_id, protect_inactive, new_license_protection_minutes, max_auto_duration_minutes, allow_manual_override]
+      properties:
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        protect_inactive: { type: boolean }
+        new_license_protection_minutes: { type: integer, minimum: 0, maximum: 43200 }
+        max_auto_duration_minutes: { type: integer, minimum: 1, maximum: 129600 }
+        allow_manual_override: { type: boolean }
+
+    RiskGuardrailList:
+      type: object
+      required: [guardrails, effective, defaults, scopes]
+      properties:
+        guardrails:
+          type: array
+          items: { $ref: "#/components/schemas/RiskGuardrail" }
+        effective: { $ref: "#/components/schemas/RiskGuardrail" }
+        defaults: { $ref: "#/components/schemas/RiskGuardrail" }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/RiskScopeType" }
+
+    RiskEscalationState:
+      type: object
+      required: [subject_type, subject_id, rule_key, operation, tier, violation_count, window_started_at, last_triggered_at, reset_at, last_decision, last_action, updated_at]
+      properties:
+        subject_type: { type: string, enum: [license, ip, device] }
+        subject_id: { type: string }
+        rule_key: { type: string }
+        operation: { type: string }
+        policy_id: { type: string, format: uuid }
+        policy_version_id: { type: string, format: uuid }
+        tier: { type: integer, minimum: 1, maximum: 8 }
+        violation_count: { type: integer, format: int64 }
+        window_started_at: { type: string, format: date-time }
+        last_triggered_at: { type: string, format: date-time }
+        reset_at: { type: string, format: date-time }
+        last_decision: { $ref: "#/components/schemas/RiskDecision" }
+        last_action: { type: string }
+        active_restriction_id: { type: string, format: uuid }
+        active_until: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RiskEscalationList:
+      type: object
+      required: [escalations, total, limit, offset]
+      properties:
+        escalations:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEscalationState" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RiskEscalationResetInput:
+      type: object
+      required: [subject_type, subject_id, rule_key, operation, reason]
+      properties:
+        subject_type: { type: string, enum: [license, ip, device] }
+        subject_id: { type: string }
+        rule_key: { type: string }
+        operation: { type: string }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        revoke_restriction: { type: boolean, default: false }
+
+    RiskEscalationResetResult:
+      type: object
+      required: [reset, restriction_revoked]
+      properties:
+        reset: { type: boolean, example: true }
+        previous: { $ref: "#/components/schemas/RiskEscalationState" }
+        restriction_revoked: { type: boolean }
+
+    RiskEscalationSummary:
+      type: object
+      required: [active_states, transitions_24h, guardrail_downgrades_24h, guardrail_downgrade_rate, auto_restrictions_24h, active_auto_restrictions, revoked_auto_restrictions, closed_events_7d, dismissed_events_7d, dismissal_rate]
+      properties:
+        active_states: { type: integer, format: int64 }
+        transitions_24h: { type: integer, format: int64 }
+        guardrail_downgrades_24h: { type: integer, format: int64 }
+        guardrail_downgrade_rate: { type: number, format: double }
+        auto_restrictions_24h: { type: integer, format: int64 }
+        active_auto_restrictions: { type: integer, format: int64 }
+        revoked_auto_restrictions: { type: integer, format: int64 }
+        closed_events_7d: { type: integer, format: int64 }
+        dismissed_events_7d: { type: integer, format: int64 }
+        dismissal_rate: { type: number, format: double }
+
+    EmergencySwitchOperation:
+      type: string
+      enum: [activate, verify, seat_claim, usage, entitlement, floating_checkout, floating_heartbeat, download, feed, signup]
+
+    EmergencySwitch:
+      type: object
+      required: [id, operation, reason, starts_at, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        operation: { $ref: "#/components/schemas/EmergencySwitchOperation" }
+        reason: { type: string, maxLength: 500 }
+        starts_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        created_by: { type: string }
+        revoked_by: { type: string }
+        revoked_at: { type: string, format: date-time }
+        revoked_reason: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        status: { type: string, enum: [scheduled, active, expired, revoked] }
+
+    EmergencySwitchList:
+      type: object
+      required: [switches, operations, total, limit, offset]
+      properties:
+        switches:
+          type: array
+          items: { $ref: "#/components/schemas/EmergencySwitch" }
+        operations:
+          type: array
+          items: { $ref: "#/components/schemas/EmergencySwitchOperation" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    EmergencySwitchActivateInput:
+      type: object
+      required: [operation, reason, duration_minutes, confirm]
+      properties:
+        operation: { $ref: "#/components/schemas/EmergencySwitchOperation" }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        duration_minutes: { type: integer, minimum: 1, maximum: 1440 }
+        confirm: { type: boolean, enum: [true] }
+
+    EmergencySwitchRevokeInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    DeviceTransferAction:
+      type: string
+      enum: [deny, review]
+
+    DeviceTransferDecision:
+      type: string
+      enum: [allowed, denied, review_required]
+
+    DeviceTransferPolicy:
+      type: object
+      required: [scope_type, scope_id, allow_transfer, cooldown_seconds, quota_limit, quota_window_minutes, over_limit_action, created_at, updated_at]
+      properties:
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        allow_transfer: { type: boolean }
+        cooldown_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        quota_limit: { type: integer, minimum: 0, maximum: 1000 }
+        quota_window_minutes: { type: integer, minimum: 1, maximum: 43200 }
+        over_limit_action: { $ref: "#/components/schemas/DeviceTransferAction" }
+        updated_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    DeviceTransferPolicyInput:
+      type: object
+      required: [scope_type, scope_id, allow_transfer, cooldown_seconds, quota_limit, quota_window_minutes, over_limit_action]
+      properties:
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        allow_transfer: { type: boolean }
+        cooldown_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        quota_limit: { type: integer, minimum: 0, maximum: 1000 }
+        quota_window_minutes: { type: integer, minimum: 1, maximum: 43200 }
+        over_limit_action: { $ref: "#/components/schemas/DeviceTransferAction" }
+
+    DeviceTransferPolicyList:
+      type: object
+      required: [policies, effective, defaults, scopes]
+      properties:
+        policies:
+          type: array
+          items: { $ref: "#/components/schemas/DeviceTransferPolicy" }
+        effective: { $ref: "#/components/schemas/DeviceTransferPolicy" }
+        defaults: { $ref: "#/components/schemas/DeviceTransferPolicy" }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/RiskScopeType" }
+
+    DeviceTransferEvent:
+      type: object
+      required: [id, license_id, product_id, decision, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        license_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        device_ref: { type: string }
+        ip_address: { type: string }
+        decision: { $ref: "#/components/schemas/DeviceTransferDecision" }
+        reason_code: { type: string }
+        policy_scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        policy_scope_id: { type: string }
+        created_at: { type: string, format: date-time }
+
     RiskPolicyVersion:
       type: object
       description: An immutable policy snapshot with a checksum.
@@ -11479,7 +12061,7 @@ components:
 
     RiskOverview:
       type: object
-      required: [high_risk_licenses, open_events, open_cases, active_restrictions, blocked_24h, throttled_24h, trend, top_licenses, top_ips, top_rules, recent_events]
+      required: [high_risk_licenses, open_events, open_cases, active_restrictions, blocked_24h, throttled_24h, trend, top_licenses, top_ips, top_rules, recent_events, escalation_summary]
       properties:
         high_risk_licenses: { type: integer, format: int64 }
         open_events: { type: integer, format: int64 }
@@ -11502,3 +12084,4 @@ components:
         recent_events:
           type: array
           items: { $ref: "#/components/schemas/RiskEvent" }
+        escalation_summary: { $ref: "#/components/schemas/RiskEscalationSummary" }

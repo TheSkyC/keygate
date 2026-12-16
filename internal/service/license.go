@@ -547,32 +547,43 @@ func (s *LicenseService) Deactivate(ctx context.Context, in DeactivateInput) err
 		return err
 	}
 
-	act, err := s.store.FindActivation(ctx, lic.ID, in.Identifier)
-	// A member's key releases only that member's devices; the licence's
-	// own key releases any.
-	if err == nil && lic.KeySeat != nil && act.SeatID != lic.KeySeat.ID {
-		err = sql.ErrNoRows
-	}
-	if err != nil {
+	result, err := s.store.DeactivateDeviceWithTransferPolicy(
+		ctx, lic.ID, in.Identifier, keySeatID(lic), in.IPAddress,
+	)
+	if errors.Is(err, store.ErrDeviceTransferActivationNotFound) {
 		// Same 404 LICENSE_NOT_FOUND as "license missing" so deactivate
-		// can't be used to probe for real keys ("oh, this key returned
-		// ACTIVATION_NOT_FOUND, that's specific — must exist").
+		// can't be used to probe for real keys.
 		return licenseNotFound()
 	}
-
-	if err := s.store.DeleteActivation(ctx, act.ID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// Released meanwhile by another call, which reports it.
-			return licenseNotFound()
-		}
+	if err != nil {
 		return apperr.Internal(err)
+	}
+
+	if result.Event != nil && !result.Deleted {
+		s.observeDeviceTransfer(lic, in.IPAddress, result, false)
+		s.store.Audit(ctx, &model.AuditLog{
+			Entity: "license", EntityID: lic.ID, Action: "device_transfer_blocked",
+			ActorType: "sdk", IPAddress: in.IPAddress,
+			Changes: map[string]any{
+				"device_ref": result.DeviceRef, "decision": result.Event.Decision,
+				"reason_code":       result.Event.ReasonCode,
+				"policy_scope_type": result.Event.PolicyScopeType,
+				"policy_scope_id":   result.Event.PolicyScopeID,
+				"retry_after":       result.RetryAfterSeconds,
+			},
+		})
+		return deviceTransferError(result.Event, result.RetryAfterSeconds)
+	}
+
+	if result.Event != nil {
+		s.observeDeviceTransfer(lic, in.IPAddress, result, true)
 	}
 
 	// The activation row is already deleted, so the event keeps the seat
 	// and non-reversible device reference but not the dangling activation ID.
 	recordLicenseIP(ctx, s.store, s.logger, store.LicenseIPUsageInput{
-		LicenseID: lic.ID, DeviceSeatID: act.DeviceSeatID,
-		DeviceRef: ipDeviceRef(act.IdentifierType, act.Identifier),
+		LicenseID: lic.ID, DeviceSeatID: result.DeviceSeatID,
+		DeviceRef: result.DeviceRef,
 		Action:    model.IPActionDeactivate, Outcome: model.IPOutcomeAllowed,
 		IPAddress: in.IPAddress, PeerIP: in.PeerIP, RecordEvent: true,
 	})

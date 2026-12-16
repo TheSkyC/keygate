@@ -587,6 +587,17 @@ func (s *RiskService) RecordAuthFailure(ip string) {
 	s.enqueueObservation(RiskCheckRequest{Operation: risk.OperationAuthFailure, IPAddress: ip}, model.IPOutcomeFailed)
 }
 
+// RecordDeviceTransferObservation records a device-release outcome for
+// asynchronous profile aggregation. The device-transfer policy itself
+// enforces synchronously; this observation only enriches risk signals.
+func (s *RiskService) RecordDeviceTransferObservation(req RiskCheckRequest, outcome string) {
+	if s == nil || !s.enabled {
+		return
+	}
+	req.Operation = risk.OperationDeactivate
+	s.enqueueObservation(req, outcome)
+}
+
 func strongestRestriction(list []*model.RiskRestriction, operation string) *model.RiskRestriction {
 	var best *model.RiskRestriction
 	bestRank := 0

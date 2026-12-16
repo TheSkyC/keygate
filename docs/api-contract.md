@@ -252,11 +252,13 @@ each route requires.
 ### Visibility and product isolation
 
 - All risk reads and writes require an admin session or an API key with
-  a matching `risk:*` scope. `risk:read` covers reads and the export;
-  `risk:write` covers triage, cases, restrictions and license recheck;
-  `risk:policy:write` covers policy and network-label writes or reads
-  where the route accepts it; `risk:signal:write` covers
-  customer-backend signal ingestion.
+  a matching `risk:*` scope. `risk:read` covers reads, guardrail and
+  device-transfer policy reads, transfer history and the export;
+  `risk:write` covers triage, cases, restrictions, escalation resets and
+  license recheck; `risk:policy:write` covers policy, network-label,
+  guardrail and device-transfer policy writes or reads where the route
+  accepts it; `risk:signal:write` covers customer-backend signal
+  ingestion. Emergency switches are always `admin` only.
 - A product-bound key is narrowed to its product on every risk read and
   write. Listing and export silently narrow to the bound product; a
   request naming another product's resource or `product_id` answers
@@ -286,9 +288,11 @@ each route requires.
   `IP_NOT_ALLOWED` on a miss), and the per-license device-seat single-IP
   check remains transactional and exact.
 - `POST /license/deactivate` and `POST /license/floating/checkin` are
-  exempt from dynamic restrictions so a customer can always release a
-  device or floating session. Admin, customer portal, public catalogue
-  and public release-feed metadata are also outside the dynamic engine.
+  exempt from dynamic restrictions so the risk engine cannot trap a
+  customer's cleanup path. Device activation releases are still subject
+  to the explicit device-transfer policy below. Admin, customer portal,
+  public catalogue and public release-feed metadata are also outside the
+  dynamic engine.
 - The risk center never changes `licenses.status`. It does not
   automatically suspend, revoke or permanently ban a license. Manual
   restrictions are time-bounded (1 minute to 90 days), require a
@@ -299,6 +303,63 @@ each route requires.
   (`80..100`). It is separate from the license lifecycle status and
   consideration of resolved or dismissed events follows the event
   rules below.
+
+### Guardrails, ladders and emergency pauses
+
+- A guardrail is an inheriting policy scoped `system -> product -> plan
+  -> license`; the narrowest row replaces the broader row and the safe
+  built-in default remains when no row exists. `protect_inactive`
+  prevents new blocking restrictions for expired, revoked or suspended
+  licences. `new_license_protection_minutes` downgrades automatic
+  blocking during early activation, `max_auto_duration_minutes` caps
+  automatic restrictions, and `allow_manual_override` permits an
+  audited, reason-bearing manual override. Dynamic guardrail failures
+  fail open and never change `licenses.status`.
+- Progressive escalation buckets are isolated by `(subject, rule,
+  operation)`. Each hit advances or refreshes the tier inside the
+  policy's reset period; inactivity clears the bucket. Results can
+  return `Retry-After` and `details.retry_after` for throttled responses.
+  `POST /admin/risk/escalations/reset` requires a reason, is audited and
+  can optionally revoke the automatic restriction created by the bucket.
+  Resetting never changes licence lifecycle state.
+- Emergency switches are a separate system-admin-only control plane for
+  one allowlisted operation domain (`activate`, `verify`, `seat_claim`,
+  `usage`, `entitlement`, `floating_checkout`, `floating_heartbeat`,
+  `download`, `feed` or `signup`). A switch requires a reason,
+  `confirm: true` and a 1-1440 minute expiry; at most one active switch
+  exists per operation. While active, the matching public route returns
+  `503 SERVICE_PAUSED` with `Retry-After` and `details.retry_after`.
+  Before the first successful snapshot load the plane stays open; refresh
+  failures keep the previous snapshot.
+
+### Device-transfer policies
+
+- Device-transfer policies are explicit commercial/lifecycle controls
+  scoped `system -> product -> plan -> license`. The narrowest configured
+  row replaces broader rows; absent rows default to allowing transfers
+  with no cooldown or quota. Every policy write and delete is audited.
+- The policy applies only to `identifier_type=device` releases through
+  `POST /license/deactivate`; user identifiers keep the legacy behaviour.
+  The store serializes each licence's release evaluation in one
+  transaction. A denied or review-required attempt records the event and
+  leaves the activation intact. An allowed attempt deletes the activation
+  in the same transaction and makes subsequent online verification fail
+  immediately. Offline signed tokens remain bounded by their existing TTL.
+- `allow_transfer=false` answers `403 DEVICE_TRANSFER_DISABLED`. A
+  positive `cooldown_seconds` is measured from the last allowed transfer
+  and answers `429 DEVICE_TRANSFER_COOLDOWN` with `Retry-After`. The
+  optional quota counts allowed transfers in a rolling
+  `quota_window_minutes`; exhaustion answers `429 DEVICE_TRANSFER_LIMIT`
+  when `over_limit_action=deny`, or `403 DEVICE_TRANSFER_REVIEW_REQUIRED`
+  when it is `review`. All refusals keep the activation active.
+- Every attempt is written to the admin-only `device_transfer_events`
+  journal with the normalised IP, the non-reversible device reference,
+  effective policy scope and decision. The journal drives the
+  `seat.transfer_burst`, `ip.seat_transfer_burst`,
+  `license.device_churn` and `device.multi_license_transfer` risk rules
+  when those rules are referenced. Transfers never modify licence expiry,
+  licence status or billing entitlement, and the existing per-licence
+  single-IP seat limit keeps its fail-closed transaction semantics.
 
 ### Events, cases and restrictions
 
@@ -369,6 +430,20 @@ and requires `risk:signal:write` and an `Idempotency-Key` header:
 | Code | Status | Meaning |
 |---|---|---|
 | `RISK_THROTTLED` | 429 | A dynamic policy throttled the request; `Retry-After` and `details.retry_after` give the wait in seconds |
+| `RISK_GUARDRAIL_BLOCKED` | 409 | A guardrail rejected a new restriction until an explicit audited override is supplied |
+| `RISK_GUARDRAIL_NOT_FOUND` | 404 | Guardrail override does not exist |
+| `RISK_ESCALATION_NOT_FOUND` | 404 | Escalation bucket does not exist |
+| `EMERGENCY_SWITCH_ACTIVE` | 409 | The operation already has an active emergency pause |
+| `EMERGENCY_SWITCH_NOT_FOUND` | 404 | Emergency pause does not exist |
+| `EMERGENCY_SWITCH_INACTIVE` | 409 | Emergency pause was already revoked |
+| `EMERGENCY_OPERATION_INVALID` | 400 | Operation is not in the emergency allowlist |
+| `SERVICE_PAUSED` | 503 | The requested operation is explicitly paused; `Retry-After` and `details.retry_after` give the wait |
+| `DEVICE_TRANSFER_DISABLED` | 403 | The effective device-transfer policy disallows this release |
+| `DEVICE_TRANSFER_REVIEW_REQUIRED` | 403 | The transfer quota is exhausted and requires administrator review |
+| `DEVICE_TRANSFER_BLOCKED` | 403 | A device-transfer policy refused the release without a more specific code |
+| `DEVICE_TRANSFER_COOLDOWN` | 429 | The device-transfer cooldown is active; `Retry-After` gives the wait |
+| `DEVICE_TRANSFER_LIMIT` | 429 | The device-transfer quota window is exhausted; `Retry-After` gives the wait |
+| `DEVICE_TRANSFER_POLICY_NOT_FOUND` | 404 | Device-transfer policy does not exist |
 | `LICENSE_RESTRICTED` | 403 | An active block/restrict decision or temporary restriction applies to the operation |
 | `LICENSE_UNDER_REVIEW` | 403 | An active review requirement applies to activation or seat claiming |
 | `PRODUCT_SCOPE_MISMATCH` | 403 | A product-bound key named another product or tried to create a global/system-scope control |
@@ -406,6 +481,7 @@ POST /admin/risk/ips/{ip}/actions
 POST /admin/risk/devices/{ref}/actions
 POST /admin/risk/policies
 POST /admin/risk/policies/simulate
+POST /admin/risk/escalations/reset
 POST /admin/risk/network-labels
 POST /admin/risk/signals
 POST /admin/licenses/{id}/risk/recheck
