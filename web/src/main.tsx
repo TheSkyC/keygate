@@ -19,6 +19,7 @@ import LicensesPage from "@/pages/admin/licenses"
 import PlansPage from "@/pages/admin/plans"
 import ProductsPage from "@/pages/admin/products"
 import ReleasesPage from "@/pages/admin/releases"
+import RiskCenterPage from "@/pages/admin/risk"
 import SettingsPage from "@/pages/admin/settings"
 import WebhooksPage from "@/pages/admin/webhooks"
 import CheckoutSuccessPage from "@/pages/checkout-success"
@@ -73,6 +74,7 @@ createRoot(document.getElementById("root")!).render(
                       <Route path="analytics" element={<AnalyticsPage />} />
                       <Route path="audit" element={<AuditPage />} />
                       <Route path="customers" element={<CustomersPage />} />
+                      <Route path="risk" element={<RiskCenterPage />} />
                       <Route path="settings" element={<SettingsPage />} />
                     </Route>
 

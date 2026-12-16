@@ -88,6 +88,7 @@ import { cn, formatDate, formatLicenseExpiry, maskKey, statusColor } from "@/lib
 import { LicenseCleanupDialog } from "./license-cleanup-dialog"
 import { cleanupReasonLabel } from "./license-cleanup-utils"
 import { DeleteLicenseDialog, type LicenseDeleteTarget } from "./license-delete-dialog"
+import { LicenseRiskTab } from "./license-risk-tab"
 
 type LicenseKeyMode = "random" | "exact" | "template"
 type DeviceSeatFilter = DeviceSeatStatus | "all"
@@ -1346,6 +1347,7 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
               )}
               <TabsTrigger value="ip-policy">{t("licenses.ipPolicy")}</TabsTrigger>
               <TabsTrigger value="ip-activity">{t("licenses.ipActivity")}</TabsTrigger>
+              <TabsTrigger value="risk">{t("licenses.risk")}</TabsTrigger>
               <TabsTrigger value="seats">{t("licenses.seats")}</TabsTrigger>
             </TabsList>
 
@@ -1894,6 +1896,9 @@ function LicenseDetail({ id, onClose }: { id: string; onClose: () => void }) {
             </TabsContent>
             <TabsContent value="ip-activity" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
               <LicenseIPActivityTab licenseId={id} />
+            </TabsContent>
+            <TabsContent value="risk" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">
+              <LicenseRiskTab licenseId={id} />
             </TabsContent>
 
             <TabsContent value="seats" className="-mr-6 min-h-0 flex-1 overflow-y-auto pr-6">

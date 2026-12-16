@@ -613,6 +613,176 @@ export const admin = {
     },
   ) => get<Paged<{ items: LicenseIPEvent[] }>>(`/admin/licenses/${id}/ip-events?${listQuery(params)}`),
 
+  // ─── IP / device risk center (admin-only) ───
+  // These endpoints never back the customer portal: scores, rule names,
+  // internal evidence and cross-license IP history stay inside the admin
+  // surface. A product-bound API key is still narrowed by the server.
+  getRiskOverview: (params?: { product_id?: string }) => get<RiskOverview>(`/admin/risk/overview?${listQuery(params)}`),
+  getRiskCatalog: () => get<RiskCatalog>("/admin/risk/catalog"),
+  listRiskEvents: (params?: {
+    product_id?: string
+    status?: string
+    severity?: string
+    decision?: string
+    rule_key?: string
+    license_id?: string
+    ip?: string
+    device_ref?: string
+    from?: string
+    to?: string
+    sort?: string
+    order?: "asc" | "desc"
+    limit?: number
+    offset?: number
+  }) => get<Paged<{ events: RiskEvent[] }>>(`/admin/risk/events?${listQuery(params)}`),
+  getRiskEvent: (id: string) => get<RiskEvent>(`/admin/risk/events/${encodeURIComponent(id)}`),
+  ackRiskEvent: (id: string, data?: { note?: string }) =>
+    post<RiskEvent>(`/admin/risk/events/${encodeURIComponent(id)}/ack`, data || {}),
+  resolveRiskEvent: (id: string, data: { reason: string; note?: string }) =>
+    post<RiskEvent>(`/admin/risk/events/${encodeURIComponent(id)}/resolve`, data),
+  dismissRiskEvent: (id: string, data: { reason: string; note?: string }) =>
+    post<RiskEvent>(`/admin/risk/events/${encodeURIComponent(id)}/dismiss`, data),
+
+  listRiskCases: (params?: {
+    product_id?: string
+    status?: string
+    severity?: string
+    subject_type?: string
+    subject_id?: string
+    sort?: string
+    order?: "asc" | "desc"
+    limit?: number
+    offset?: number
+  }) => get<Paged<{ cases: RiskCase[] }>>(`/admin/risk/cases?${listQuery(params)}`),
+  createRiskCase: (data: {
+    product_id?: string
+    subject_type: RiskSubjectType
+    subject_id: string
+    title: string
+    severity?: RiskSeverity
+    summary?: string
+    event_ids?: string[]
+  }) => post<RiskCase>("/admin/risk/cases", data),
+  getRiskCase: (id: string) => get<RiskCaseDetail>(`/admin/risk/cases/${encodeURIComponent(id)}`),
+  updateRiskCase: (
+    id: string,
+    data: Partial<{
+      title: string
+      severity: RiskSeverity
+      status: "open" | "investigating" | "closed"
+      assignee_user_id: string
+      summary: string
+      resolution: string
+    }>,
+  ) => patch<RiskCase>(`/admin/risk/cases/${encodeURIComponent(id)}`, data),
+  addRiskCaseNote: (id: string, body: string) =>
+    post<RiskCaseNote>(`/admin/risk/cases/${encodeURIComponent(id)}/notes`, { body }),
+
+  listRiskPolicies: (params?: {
+    product_id?: string
+    sort?: string
+    order?: "asc" | "desc"
+    limit?: number
+    offset?: number
+  }) =>
+    get<Paged<{ policies: RiskPolicy[]; catalog?: RiskRuleDefinition[] }>>(`/admin/risk/policies?${listQuery(params)}`),
+  getRiskPolicy: (id: string) => get<RiskPolicy>(`/admin/risk/policies/${encodeURIComponent(id)}`),
+  createRiskPolicy: (data: RiskPolicyInput) => post<RiskPolicy>("/admin/risk/policies", data),
+  updateRiskPolicy: (id: string, data: Partial<RiskPolicyInput>) =>
+    patch<RiskPolicy>(`/admin/risk/policies/${encodeURIComponent(id)}`, data),
+  deleteRiskPolicy: (id: string) => del<void>(`/admin/risk/policies/${encodeURIComponent(id)}`),
+  listRiskPolicyVersions: (id: string) =>
+    get<{ policy_id: string; versions: RiskPolicyVersion[] }>(
+      `/admin/risk/policies/${encodeURIComponent(id)}/versions`,
+    ),
+  simulateRiskPolicy: (data: {
+    policy_id?: string
+    mode?: RiskMode
+    rules?: RiskRule[]
+    scope_type?: string
+    scope_id?: string
+    license_id?: string
+    product_id?: string
+    plan_id?: string
+    operation?: string
+    ip_address?: string
+    device_ref?: string
+    metrics?: Record<string, unknown>
+  }) => post<RiskSimulateResult>("/admin/risk/policies/simulate", data),
+
+  listRiskNetworkLabels: (params?: { product_id?: string; limit?: number; offset?: number }) =>
+    get<Paged<{ labels: RiskIPLabel[] }>>(`/admin/risk/network-labels?${listQuery(params)}`),
+  createRiskNetworkLabel: (data: {
+    scope_type: RiskScopeType
+    scope_id: string
+    label: "trusted_egress" | "shared_nat" | "watch"
+    cidr: string
+    note?: string
+    expires_at?: string
+  }) => post<RiskIPLabel>("/admin/risk/network-labels", data),
+  updateRiskNetworkLabel: (
+    id: string,
+    data: Partial<{
+      label: "trusted_egress" | "shared_nat" | "watch"
+      cidr: string
+      note: string
+      expires_at: string
+      clear_expires_at: boolean
+    }>,
+  ) => patch<RiskIPLabel>(`/admin/risk/network-labels/${encodeURIComponent(id)}`, data),
+  deleteRiskNetworkLabel: (id: string) => del<void>(`/admin/risk/network-labels/${encodeURIComponent(id)}`),
+
+  listRiskRestrictions: (params?: {
+    product_id?: string
+    status?: "all" | "active" | "expired" | "revoked"
+    subject_type?: RiskSubjectType | ""
+    subject_id?: string
+    limit?: number
+    offset?: number
+  }) => get<Paged<{ restrictions: RiskRestriction[] }>>(`/admin/risk/restrictions?${listQuery(params)}`),
+  createRiskIPAction: (ip: string, data: RiskRestrictionInput) =>
+    post<RiskRestriction>(`/admin/risk/ips/${encodeURIComponent(ip)}/actions`, data),
+  createRiskDeviceAction: (ref: string, data: RiskRestrictionInput & { product_id?: string }) =>
+    post<RiskRestriction>(`/admin/risk/devices/${encodeURIComponent(ref)}/actions`, data),
+  revokeRiskRestriction: (id: string, reason: string) =>
+    del<RiskRestriction>(`/admin/risk/restrictions/${encodeURIComponent(id)}`, { reason }),
+
+  getRiskIPProfile: (ip: string, productId?: string) =>
+    get<RiskIPProfileDetail>(`/admin/risk/ips/${encodeURIComponent(ip)}?${listQuery({ product_id: productId })}`),
+  getRiskDeviceProfile: (ref: string, productId: string) =>
+    get<RiskDeviceProfileDetail>(
+      `/admin/risk/devices/${encodeURIComponent(ref)}?${listQuery({ product_id: productId })}`,
+    ),
+
+  getLicenseRisk: (id: string) => get<LicenseRiskSummary>(`/admin/licenses/${encodeURIComponent(id)}/risk`),
+  getLicenseRiskTimeline: (id: string, limit = 100) =>
+    get<LicenseRiskTimeline>(`/admin/licenses/${encodeURIComponent(id)}/risk/timeline?limit=${limit}`),
+  recheckLicenseRisk: (id: string) =>
+    post<LicenseRiskState>(`/admin/licenses/${encodeURIComponent(id)}/risk/recheck`, {}),
+  createLicenseRiskRestriction: (id: string, data: RiskRestrictionInput) =>
+    post<RiskRestriction>(`/admin/licenses/${encodeURIComponent(id)}/risk/restrictions`, data),
+  revokeLicenseRiskRestriction: (id: string, restrictionId: string, reason: string) =>
+    del<RiskRestriction>(
+      `/admin/licenses/${encodeURIComponent(id)}/risk/restrictions/${encodeURIComponent(restrictionId)}`,
+      { reason },
+    ),
+  exportRiskEvents: (params?: {
+    product_id?: string
+    status?: string
+    severity?: string
+    decision?: string
+    rule_key?: string
+    license_id?: string
+    ip?: string
+    device_ref?: string
+    from?: string
+    to?: string
+    format?: "csv" | "json"
+  }) => {
+    const format = params?.format || "csv"
+    return downloadFile(`/admin/risk/export?${listQuery({ ...params, format })}`, `risk-events.${format}`)
+  },
+
   getAnalytics: (params?: { product_id?: string; from?: string; to?: string; granularity?: string }) => {
     const q = new URLSearchParams()
     if (params?.product_id) q.set("product_id", params.product_id)
@@ -1119,6 +1289,420 @@ export interface LicenseIPEvent {
   ip_address: string
   peer_ip?: string
   created_at: string
+}
+
+// ─── IP / device risk center ───
+
+export type RiskMode = "observe" | "alert" | "enforce"
+export type RiskSeverity = "info" | "low" | "medium" | "high" | "critical"
+export type RiskState = "normal" | "watch" | "review" | "restricted"
+export type RiskDecision = "observe" | "notify" | "throttle" | "require_review" | "block" | "restrict"
+export type RiskScopeType = "system" | "product" | "plan" | "license"
+export type RiskSubjectType = "license" | "ip" | "device" | "activation"
+export type RiskRestrictionAction =
+  | "throttle"
+  | "require_review"
+  | "block_activation"
+  | "block_seat_claim"
+  | "block_verify"
+  | "block_download"
+export type RiskRuleAction =
+  | "observe"
+  | "notify"
+  | "throttle"
+  | "require_review"
+  | "block_activation"
+  | "block_seat_claim"
+  | "block_verify"
+  | "block_download"
+  | "create_event"
+
+export interface RiskCondition {
+  all?: RiskCondition[]
+  any?: RiskCondition[]
+  field?: string
+  op?: string
+  value?: unknown
+}
+
+export interface RiskRule {
+  rule_key: string
+  enabled?: boolean
+  subject?: string
+  window?: string
+  conditions: RiskCondition
+  severity?: RiskSeverity
+  score_delta?: number
+  actions?: RiskRuleAction[]
+  dedupe_window?: string
+  cooldown?: string
+  trusted_egress_exempt?: boolean
+}
+
+export interface RiskRuleDefinition {
+  key: string
+  category: string
+  subject: string
+  description: string
+  fields: string[]
+  severity: RiskSeverity
+}
+
+export interface RiskCatalog {
+  rules: RiskRuleDefinition[]
+  windows: string[]
+  operators: string[]
+  severities: RiskSeverity[]
+  modes: RiskMode[]
+  actions: RiskRuleAction[]
+}
+
+export interface RiskPolicyVersion {
+  id: string
+  policy_id: string
+  version: number
+  schema_version: number
+  mode: RiskMode
+  rules: RiskRule[]
+  note: string
+  checksum: string
+  created_by?: string
+  created_at: string
+}
+
+export interface RiskPolicy {
+  id: string
+  name: string
+  description: string
+  scope_type: RiskScopeType
+  scope_id: string
+  enabled: boolean
+  priority: number
+  active_version_id?: string
+  created_by?: string
+  created_at: string
+  updated_at: string
+  active_version?: RiskPolicyVersion
+}
+
+export interface RiskPolicyInput {
+  name: string
+  description?: string
+  scope_type: RiskScopeType
+  scope_id?: string
+  enabled?: boolean
+  priority?: number
+  mode?: RiskMode
+  rules?: RiskRule[]
+  note?: string
+}
+
+export interface RiskEvent {
+  id: string
+  license_id?: string
+  product_id?: string
+  activation_id?: string
+  device_seat_id?: string
+  device_ref?: string
+  ip_address?: string
+  policy_id?: string
+  policy_version_id?: string
+  rule_key: string
+  category: string
+  severity: RiskSeverity
+  status: "open" | "acknowledged" | "resolved" | "dismissed"
+  decision: RiskDecision
+  score_delta: number
+  reason_code: string
+  internal_reason?: string
+  context: Record<string, unknown>
+  dedupe_key: string
+  occurrences: number
+  first_seen_at: string
+  last_seen_at: string
+  acknowledged_by?: string
+  acknowledged_at?: string
+  resolved_by?: string
+  resolved_at?: string
+  resolution_note?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RiskSignal {
+  id: string
+  event_id?: string
+  license_id?: string
+  product_id?: string
+  activation_id?: string
+  device_seat_id?: string
+  device_ref?: string
+  ip_address?: string
+  signal_type: string
+  category: string
+  value?: number
+  severity: RiskSeverity
+  score_delta: number
+  context?: Record<string, unknown>
+  dedupe_key?: string
+  occurred_at: string
+  expires_at?: string
+  created_at: string
+}
+
+export interface RiskRestriction {
+  id: string
+  subject_type: RiskSubjectType
+  subject_id: string
+  action: RiskRestrictionAction
+  reason: string
+  source: string
+  policy_id?: string
+  policy_version_id?: string
+  starts_at: string
+  expires_at: string
+  status: string
+  created_by?: string
+  revoked_by?: string
+  revoked_at?: string
+  revoked_reason?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RiskRestrictionInput {
+  subject_type?: RiskSubjectType
+  subject_id?: string
+  product_id?: string
+  action: RiskRestrictionAction
+  reason: string
+  expires_at?: string
+  duration_seconds?: number
+}
+
+export interface RiskCase {
+  id: string
+  product_id?: string
+  subject_type: RiskSubjectType
+  subject_id: string
+  title: string
+  severity: RiskSeverity
+  status: "open" | "investigating" | "closed"
+  assignee_user_id?: string
+  summary: string
+  resolution: string
+  opened_at: string
+  updated_at: string
+  closed_at?: string
+  event_count?: number
+}
+
+export interface RiskCaseNote {
+  id: string
+  case_id: string
+  author_id?: string
+  body: string
+  created_at: string
+}
+
+export interface RiskCaseDetail {
+  case: RiskCase
+  events: RiskEvent[]
+  notes: RiskCaseNote[]
+}
+
+export interface LicenseRiskState {
+  license_id: string
+  risk_score: number
+  risk_state: RiskState
+  open_events: number
+  open_cases: number
+  last_risk_at?: string
+  score_updated_at: string
+}
+
+export interface LicenseRiskSummary {
+  state: LicenseRiskState
+  restrictions: RiskRestriction[]
+  restriction_total: number
+  events: RiskEvent[]
+  event_total: number
+}
+
+export interface LicenseRiskTimeline {
+  events: RiskEvent[]
+  signals: RiskSignal[]
+  restrictions: RiskRestriction[]
+}
+
+export interface RiskIPProfile {
+  ip_address: string
+  first_seen_at: string
+  last_seen_at: string
+  license_count: number
+  device_count: number
+  request_count: number
+  blocked_count: number
+  risk_score: number
+  risk_state: RiskState
+  asn?: string
+  organization?: string
+  country_code?: string
+  region?: string
+  is_hosting: boolean
+  is_proxy: boolean
+  is_vpn: boolean
+  is_tor: boolean
+  is_shared_network: boolean
+  is_trusted_egress: boolean
+  classification_source?: string
+  enriched_at?: string
+  enrichment_expires_at?: string
+  note?: string
+  updated_at: string
+}
+
+export interface RiskDeviceProfile {
+  product_id: string
+  device_ref: string
+  first_seen_at: string
+  last_seen_at: string
+  first_ip?: string
+  last_ip?: string
+  license_count: number
+  seat_count: number
+  risk_score: number
+  risk_state: RiskState
+  metadata?: Record<string, unknown>
+  updated_at: string
+}
+
+export interface RiskIPLicense {
+  license_id: string
+  status: string
+  product_name?: string
+  plan_name?: string
+  first_seen_at: string
+  last_seen_at: string
+  use_count: number
+  blocked_count: number
+}
+
+export interface RiskDeviceLicense {
+  license_id: string
+  status: string
+  product_name?: string
+  plan_name?: string
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export interface RiskIPProfileDetail {
+  profile: RiskIPProfile
+  licenses: RiskIPLicense[]
+  events: RiskEvent[]
+  restrictions: RiskRestriction[]
+  signals: RiskSignal[]
+}
+
+export interface RiskDeviceProfileDetail {
+  profile: RiskDeviceProfile
+  licenses: RiskDeviceLicense[]
+  ips: RiskIPProfile[]
+  events: RiskEvent[]
+  restrictions: RiskRestriction[]
+  signals: RiskSignal[]
+}
+
+export interface RiskIPLabel {
+  id: string
+  scope_type: RiskScopeType
+  scope_id: string
+  label: "trusted_egress" | "shared_nat" | "watch"
+  cidr: string
+  note: string
+  expires_at?: string
+  created_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RiskTrendPoint {
+  date: string
+  total: number
+  high: number
+}
+
+export interface RiskTopLicense {
+  license_id: string
+  status: string
+  product_name?: string
+  plan_name?: string
+  risk_score: number
+  risk_state: RiskState
+  open_events: number
+  last_risk_at?: string
+}
+
+export interface RiskTopRule {
+  rule_key: string
+  count: number
+}
+
+export interface RiskOverview {
+  high_risk_licenses: number
+  open_events: number
+  open_cases: number
+  active_restrictions: number
+  blocked_24h: number
+  throttled_24h: number
+  trend: RiskTrendPoint[]
+  top_licenses: RiskTopLicense[]
+  top_ips: RiskIPProfile[]
+  top_rules: RiskTopRule[]
+  recent_events: RiskEvent[]
+}
+
+export interface RiskRuleMatch {
+  rule: {
+    rule: RiskRule
+    mode: RiskMode
+    policy_id: string
+    policy_version_id: string
+    policy_name: string
+    scope_type: RiskScopeType
+    scope_id: string
+    scope_rank: number
+    priority: number
+  }
+  decision: RiskDecision
+  actions: string[]
+  score_delta: number
+  reason: string
+}
+
+export interface RiskSimulateResult {
+  evaluation: {
+    matches: RiskRuleMatch[]
+    decision: RiskDecision
+    actions: string[]
+    score_delta: number
+    reason: string
+  }
+  effective_rules: Array<{
+    rule: RiskRule
+    mode: RiskMode
+    policy_id: string
+    policy_version_id: string
+    policy_name: string
+    scope_type: RiskScopeType
+    scope_id: string
+    scope_rank: number
+    priority: number
+  }>
+  metrics: Record<string, Record<string, unknown>>
+  is_trusted_egress: boolean
+  is_shared_network: boolean
 }
 
 export interface LicenseBatchCreateRequest {

@@ -14,6 +14,7 @@ import {
   Rocket,
   ScrollText,
   Settings,
+  ShieldAlert,
   User,
   Users,
 } from "lucide-react"
@@ -61,6 +62,7 @@ export function AdminLayout() {
       items: [
         { to: "/admin/licenses", label: t("nav.licenses"), icon: Key },
         { to: "/admin/customers", label: t("nav.customers"), icon: Users },
+        { to: "/admin/risk", label: t("nav.risk"), icon: ShieldAlert },
       ],
     },
     {
