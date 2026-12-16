@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useAuth } from "@/hooks/use-auth"
 import { type TranslationKeys, useI18n } from "@/i18n"
 import {
   admin,
@@ -37,6 +38,7 @@ import {
   type RiskGuardrailInput,
   type RiskScopeType,
 } from "@/lib/api"
+import { riskCapabilities } from "@/lib/risk-access"
 import { formatDate } from "@/lib/utils"
 import { RiskDeviceTransfersSection } from "./device-transfers"
 import { decisionTone, label, riskErrorText } from "./shared"
@@ -65,6 +67,8 @@ function draftFrom(scopeType: RiskScopeType, scopeId: string, base: RiskGuardrai
 
 export function RiskGuardrailsTab({ productId }: { productId: string }) {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const caps = riskCapabilities(user)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<GuardrailDraft | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RiskGuardrail | null>(null)
@@ -78,6 +82,7 @@ export function RiskGuardrailsTab({ productId }: { productId: string }) {
     queryFn: () => admin.listRiskGuardrails({ product_id: productId || undefined }),
   })
   const escalations = useQuery({
+    enabled: caps.canReadEvidence,
     queryKey: ["admin", "risk", "escalations", productId, escalationPager.params],
     queryFn: () =>
       admin.listRiskEscalations({
@@ -268,83 +273,91 @@ export function RiskGuardrailsTab({ productId }: { productId: string }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("risk.escalationsTitle")}</CardTitle>
-          <CardDescription>{t("risk.escalationsDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <DataTable>
-            <DataTableHeader>
-              <DataTableRow>
-                <DataTableHead>{t("risk.subjectType")}</DataTableHead>
-                <DataTableHead>{t("risk.rule")}</DataTableHead>
-                <DataTableHead>{t("risk.operation")}</DataTableHead>
-                <DataTableHead className="text-right">{t("risk.tier")}</DataTableHead>
-                <DataTableHead className="text-right">{t("risk.violations")}</DataTableHead>
-                <DataTableHead>{t("risk.lastAction")}</DataTableHead>
-                <DataTableHead>{t("risk.resetsAt")}</DataTableHead>
-                <DataTableHead className="text-right">{t("risk.action")}</DataTableHead>
-              </DataTableRow>
-            </DataTableHeader>
-            <DataTableBody>
-              {escalations.isLoading && <DataTableEmpty colSpan={8} message={t("common.loading")} />}
-              {!escalations.isLoading && escalationResult.items.length === 0 && (
-                <DataTableEmpty colSpan={8} message={t("risk.escalationsEmpty")} />
-              )}
-              {escalationResult.items.map((row) => (
-                <DataTableRow key={`${row.subject_type}:${row.subject_id}:${row.rule_key}:${row.operation}`}>
-                  <DataTableCell>
-                    <Badge className="bg-slate-100 text-slate-700">{label(t, "subject", row.subject_type)}</Badge>
-                    <p className="mt-1 max-w-56 break-all font-mono text-xs text-muted-foreground">{row.subject_id}</p>
-                  </DataTableCell>
-                  <DataTableCell>
-                    <code className="text-xs">{row.rule_key}</code>
-                  </DataTableCell>
-                  <DataTableCell>
-                    <code className="text-xs">{row.operation}</code>
-                  </DataTableCell>
-                  <DataTableCell className="text-right font-semibold tabular-nums">{row.tier}</DataTableCell>
-                  <DataTableCell className="text-right tabular-nums">{row.violation_count}</DataTableCell>
-                  <DataTableCell>
-                    <Badge className={decisionTone(row.last_decision)}>{label(t, "decision", row.last_decision)}</Badge>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {row.last_action ? label(t, "action", row.last_action) : "—"}
-                    </p>
-                  </DataTableCell>
-                  <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                    {formatDate(row.reset_at)}
-                  </DataTableCell>
-                  <DataTableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setResetTarget(row)
-                        setResetReason("")
-                        setRevokeRelated(!!row.active_restriction_id)
-                      }}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      {t("risk.resetEscalation")}
-                    </Button>
-                  </DataTableCell>
+      {caps.canReadEvidence && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("risk.escalationsTitle")}</CardTitle>
+            <CardDescription>{t("risk.escalationsDesc")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <DataTable>
+              <DataTableHeader>
+                <DataTableRow>
+                  <DataTableHead>{t("risk.subjectType")}</DataTableHead>
+                  <DataTableHead>{t("risk.rule")}</DataTableHead>
+                  <DataTableHead>{t("risk.operation")}</DataTableHead>
+                  <DataTableHead className="text-right">{t("risk.tier")}</DataTableHead>
+                  <DataTableHead className="text-right">{t("risk.violations")}</DataTableHead>
+                  <DataTableHead>{t("risk.lastAction")}</DataTableHead>
+                  <DataTableHead>{t("risk.resetsAt")}</DataTableHead>
+                  <DataTableHead className="text-right">{t("risk.action")}</DataTableHead>
                 </DataTableRow>
-              ))}
-            </DataTableBody>
-          </DataTable>
-          <DataTablePagination
-            page={escalationPager.page}
-            totalPages={escalationResult.totalPages}
-            total={escalationResult.total}
-            pageSize={escalationPager.pageSize}
-            onPageChange={escalationPager.setPage}
-            onPageSizeChange={escalationPager.setPageSize}
-          />
-        </CardContent>
-      </Card>
+              </DataTableHeader>
+              <DataTableBody>
+                {escalations.isLoading && <DataTableEmpty colSpan={8} message={t("common.loading")} />}
+                {!escalations.isLoading && escalationResult.items.length === 0 && (
+                  <DataTableEmpty colSpan={8} message={t("risk.escalationsEmpty")} />
+                )}
+                {escalationResult.items.map((row) => (
+                  <DataTableRow key={`${row.subject_type}:${row.subject_id}:${row.rule_key}:${row.operation}`}>
+                    <DataTableCell>
+                      <Badge className="bg-slate-100 text-slate-700">{label(t, "subject", row.subject_type)}</Badge>
+                      <p className="mt-1 max-w-56 break-all font-mono text-xs text-muted-foreground">
+                        {row.subject_id}
+                      </p>
+                    </DataTableCell>
+                    <DataTableCell>
+                      <code className="text-xs">{row.rule_key}</code>
+                    </DataTableCell>
+                    <DataTableCell>
+                      <code className="text-xs">{row.operation}</code>
+                    </DataTableCell>
+                    <DataTableCell className="text-right font-semibold tabular-nums">{row.tier}</DataTableCell>
+                    <DataTableCell className="text-right tabular-nums">{row.violation_count}</DataTableCell>
+                    <DataTableCell>
+                      <Badge className={decisionTone(row.last_decision)}>
+                        {label(t, "decision", row.last_decision)}
+                      </Badge>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {row.last_action ? label(t, "action", row.last_action) : "—"}
+                      </p>
+                    </DataTableCell>
+                    <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                      {formatDate(row.reset_at)}
+                    </DataTableCell>
+                    <DataTableCell className="text-right">
+                      {caps.canDispose ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setResetTarget(row)
+                            setResetReason("")
+                            setRevokeRelated(!!row.active_restriction_id)
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {t("risk.resetEscalation")}
+                        </Button>
+                      ) : null}
+                    </DataTableCell>
+                  </DataTableRow>
+                ))}
+              </DataTableBody>
+            </DataTable>
+            <DataTablePagination
+              page={escalationPager.page}
+              totalPages={escalationResult.totalPages}
+              total={escalationResult.total}
+              pageSize={escalationPager.pageSize}
+              onPageChange={escalationPager.setPage}
+              onPageSizeChange={escalationPager.setPageSize}
+            />
+          </CardContent>
+        </Card>
+      )}
 
-      <RiskDeviceTransfersSection productId={productId} />
+      <RiskDeviceTransfersSection productId={productId} canViewTransfers={caps.canReadEvidence} />
 
       <Dialog open={!!draft} onOpenChange={(open) => !open && setDraft(null)}>
         <DialogContent className="max-w-xl">

@@ -741,6 +741,18 @@ const pl = {
   "apiKeys.scopeLicensesWriteDesc": "Twórz, aktualizuj i zarządzaj licencjami. Dla backendów płatności/provisioningu.",
   "apiKeys.scopeReleasesWrite": "Wydania (zapis)",
   "apiKeys.scopeReleasesWriteDesc": "Publikuj wydania i artefakty. Dla CI/CD budujących oprogramowanie.",
+  "apiKeys.scopeRiskRead": "Ryzyko (odczyt)",
+  "apiKeys.scopeRiskReadDesc": "Podgląd, zdarzenia i katalog reguł; surowe dowody wymagają osobnego dostępu.",
+  "apiKeys.scopeRiskEvidence": "Dowody ryzyka (odczyt)",
+  "apiKeys.scopeRiskEvidenceDesc": "Wyświetlaj surowe IP, referencje urządzeń, sprawy, profile i działania.",
+  "apiKeys.scopeRiskWrite": "Ryzyko (zapis)",
+  "apiKeys.scopeRiskWriteDesc": "Obsługa zdarzeń i spraw, ograniczenia oraz reset eskalacji.",
+  "apiKeys.scopeRiskPolicy": "Polityki ryzyka (zapis)",
+  "apiKeys.scopeRiskPolicyDesc": "Zarządzaj politykami, zabezpieczeniami, etykietami sieci i transferami urządzeń.",
+  "apiKeys.scopeRiskSignal": "Sygnały ryzyka (zapis)",
+  "apiKeys.scopeRiskSignalDesc": "Pozwól backendom klientów wysyłać własne sygnały ryzyka.",
+  "apiKeys.scopeRiskExport": "Eksport ryzyka",
+  "apiKeys.scopeRiskExportDesc": "Eksportuj zdarzenia ryzyka z surowymi dowodami do CSV lub JSON.",
   "apiKeys.atLeastOneScope": "Wybierz co najmniej jeden zakres.",
 
   // Webhooks
@@ -839,7 +851,7 @@ const pl = {
 
   // Team
   "team.title": "Zespół",
-  "team.subtitle": "Zarządzaj administratorami platformy.",
+  "team.subtitle": "Zarządzaj administratorami platformy i rolami ryzyka.",
   "team.invite": "Zaproś członka",
   "team.email": "Adres e-mail",
   "team.role": "Rola",
@@ -849,6 +861,12 @@ const pl = {
   "team.invited": "Członek zaproszony.",
   "team.removed": "Członek usunięty.",
   "team.ownerOnly": "Tylko właściciel może zarządzać członkami zespołu.",
+  "team.roleOwner": "Właściciel",
+  "team.roleAdmin": "Administrator",
+  "team.roleRiskViewer": "Podgląd ryzyk",
+  "team.roleRiskAnalyst": "Analityk ryzyk",
+  "team.roleRiskOperator": "Operator ryzyk",
+  "team.roleRiskPolicy": "Administrator polityk ryzyka",
 
   // Settings
   "settings.title": "Ustawienia",

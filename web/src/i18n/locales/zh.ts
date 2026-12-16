@@ -663,6 +663,18 @@ const zh = {
   "apiKeys.scopeLicensesWriteDesc": "创建、更新、管理 license。用于结账 / 配额后端。",
   "apiKeys.scopeReleasesWrite": "Release(写)",
   "apiKeys.scopeReleasesWriteDesc": "推送 release 和 artifact。用于 CI/CD 构建发布。",
+  "apiKeys.scopeRiskRead": "风控(只读)",
+  "apiKeys.scopeRiskReadDesc": "查看概览、事件与规则目录；原始证据仍需证据权限。",
+  "apiKeys.scopeRiskEvidence": "风控证据(只读)",
+  "apiKeys.scopeRiskEvidenceDesc": "查看原始 IP、设备引用、案件、档案与处置记录。",
+  "apiKeys.scopeRiskWrite": "风控(处理)",
+  "apiKeys.scopeRiskWriteDesc": "处理事件、案件和临时限制，并重置风险阶梯。",
+  "apiKeys.scopeRiskPolicy": "风控策略(写)",
+  "apiKeys.scopeRiskPolicyDesc": "管理策略、护栏、网络标签与设备迁移策略。",
+  "apiKeys.scopeRiskSignal": "风险信号(写)",
+  "apiKeys.scopeRiskSignalDesc": "供客户后端上报自定义风险信号。",
+  "apiKeys.scopeRiskExport": "风控导出",
+  "apiKeys.scopeRiskExportDesc": "导出含原始证据的风险事件 CSV / JSON。",
   "apiKeys.atLeastOneScope": "请至少选择一个权限范围。",
 
   // Webhooks
@@ -760,7 +772,7 @@ const zh = {
   "customers.activeSeats": "活跃席位",
 
   "team.title": "团队管理",
-  "team.subtitle": "管理平台管理员。",
+  "team.subtitle": "管理平台管理员与风控角色。",
   "team.invite": "邀请成员",
   "team.email": "邮箱地址",
   "team.role": "角色",
@@ -770,6 +782,12 @@ const zh = {
   "team.invited": "成员邀请成功。",
   "team.removed": "成员已移除。",
   "team.ownerOnly": "仅所有者可管理团队成员。",
+  "team.roleOwner": "所有者",
+  "team.roleAdmin": "管理员",
+  "team.roleRiskViewer": "风控只读",
+  "team.roleRiskAnalyst": "事件分析员",
+  "team.roleRiskOperator": "处置操作员",
+  "team.roleRiskPolicy": "策略管理员",
 
   // Settings
   "settings.title": "系统设置",

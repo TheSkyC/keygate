@@ -15,8 +15,10 @@ import {
   DataTableRow,
 } from "@/components/ui/data-table"
 import { Input } from "@/components/ui/input"
+import { useAuth } from "@/hooks/use-auth"
 import { useI18n } from "@/i18n"
 import { admin, type RiskDeviceProfileDetail, type RiskIPProfileDetail, type RiskSignal } from "@/lib/api"
+import { riskCapabilities } from "@/lib/risk-access"
 import { formatDate } from "@/lib/utils"
 import { RevokeRestrictionDialog, RiskRestrictionDialog } from "./restriction-dialogs"
 import { decisionTone, label, riskErrorText, severityTone, stateTone } from "./shared"
@@ -58,16 +60,26 @@ function SignalsTable({ signals }: { signals: RiskSignal[] }) {
   )
 }
 
-function ProfileRestrictions({ detail, onAdd }: { detail: RiskIPProfileDetail; onAdd: () => void }) {
+function ProfileRestrictions({
+  detail,
+  canDispose,
+  onAdd,
+}: {
+  detail: RiskIPProfileDetail
+  canDispose: boolean
+  onAdd: () => void
+}) {
   const { t } = useI18n()
   const [revoking, setRevoking] = useState<RiskIPProfileDetail["restrictions"][number] | null>(null)
   return (
     <>
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold">{t("risk.restrictionsTitle")}</h3>
-        <Button variant="outline" size="sm" onClick={onAdd}>
-          <Ban className="h-4 w-4" /> {t("risk.addRestriction")}
-        </Button>
+        {canDispose && (
+          <Button variant="outline" size="sm" onClick={onAdd}>
+            <Ban className="h-4 w-4" /> {t("risk.addRestriction")}
+          </Button>
+        )}
       </div>
       <DataTable>
         <DataTableHeader>
@@ -89,7 +101,7 @@ function ProfileRestrictions({ detail, onAdd }: { detail: RiskIPProfileDetail; o
               <DataTableCell className="text-xs text-muted-foreground">{formatDate(item.expires_at)}</DataTableCell>
               <DataTableCell>
                 <div className="flex justify-end">
-                  {item.status === "active" && (
+                  {canDispose && item.status === "active" && (
                     <Button
                       variant="ghost"
                       size="icon"
@@ -112,6 +124,8 @@ function ProfileRestrictions({ detail, onAdd }: { detail: RiskIPProfileDetail; o
 
 export function RiskProfilesTab({ productId }: { productId: string }) {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const caps = riskCapabilities(user)
   const [ipInput, setIPInput] = useState("")
   const [ipQuery, setIPQuery] = useState("")
   const [deviceInput, setDeviceInput] = useState("")
@@ -197,6 +211,7 @@ export function RiskProfilesTab({ productId }: { productId: string }) {
           isLoading={ipResult.isLoading}
           error={ipResult.error}
           detail={ipResult.data}
+          canDispose={caps.canDispose}
           onAddRestriction={() => setRestrictionTarget({ type: "ip", id: ipQuery })}
         />
       )}
@@ -206,6 +221,7 @@ export function RiskProfilesTab({ productId }: { productId: string }) {
           isLoading={deviceResult.isLoading}
           error={deviceResult.error}
           detail={deviceResult.data}
+          canDispose={caps.canDispose}
           onAddRestriction={() => setRestrictionTarget({ type: "device", id: `${productId}:${deviceQuery}` })}
         />
       )}
@@ -228,12 +244,14 @@ function IPProfileResult({
   isLoading,
   error,
   detail,
+  canDispose,
   onAddRestriction,
 }: {
   query: string
   isLoading: boolean
   error: unknown
   detail?: RiskIPProfileDetail
+  canDispose: boolean
   onAddRestriction: () => void
 }) {
   const { t } = useI18n()
@@ -334,7 +352,7 @@ function IPProfileResult({
           </DataTable>
         </div>
 
-        <ProfileRestrictions detail={detail} onAdd={onAddRestriction} />
+        <ProfileRestrictions detail={detail} canDispose={canDispose} onAdd={onAddRestriction} />
 
         <div>
           <h3 className="mb-2 text-sm font-semibold">{t("risk.recentEvents")}</h3>
@@ -382,11 +400,13 @@ function DeviceProfileResult({
   isLoading,
   error,
   detail,
+  canDispose,
   onAddRestriction,
 }: {
   isLoading: boolean
   error: unknown
   detail?: RiskDeviceProfileDetail
+  canDispose: boolean
   onAddRestriction: () => void
 }) {
   const { t } = useI18n()
@@ -524,7 +544,7 @@ function DeviceProfileResult({
           </DataTable>
         </div>
 
-        <ProfileRestrictions detail={synthetic} onAdd={onAddRestriction} />
+        <ProfileRestrictions detail={synthetic} canDispose={canDispose} onAdd={onAddRestriction} />
 
         <div>
           <h3 className="mb-2 text-sm font-semibold">{t("risk.recentEvents")}</h3>

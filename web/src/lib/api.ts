@@ -189,6 +189,8 @@ export const auth = {
       name: string
       avatar_url: string
       is_admin: boolean
+      is_system_admin: boolean
+      admin_role: string
       role: string
       password_set: boolean
     }>("/portal/me"),
@@ -196,13 +198,29 @@ export const auth = {
   logout: () => post<void>("/auth/logout"),
   devLogin: (email: string, name: string) => post<{ status: string }>("/auth/dev-login", { email, name }),
   passwordLogin: (email: string, password: string) =>
-    post<{ status: string; email: string; name: string; is_admin: boolean; role: string }>("/auth/password/login", {
+    post<{
+      status: string
+      email: string
+      name: string
+      is_admin: boolean
+      is_system_admin: boolean
+      admin_role: string
+      role: string
+    }>("/auth/password/login", {
       email,
       password,
     }),
   otpSend: (email: string) => post<{ status: string }>("/auth/otp/send", { email }),
   otpVerify: (email: string, code: string) =>
-    post<{ status: string; email: string; name: string; is_admin: boolean; role: string }>("/auth/otp/verify", {
+    post<{
+      status: string
+      email: string
+      name: string
+      is_admin: boolean
+      is_system_admin: boolean
+      admin_role: string
+      role: string
+    }>("/auth/otp/verify", {
       email,
       code,
     }),
@@ -1090,6 +1108,7 @@ export interface User {
   name: string
   avatar_url?: string
   role: string // "owner" | "admin" | "user"
+  admin_role?: string
   created_at: string
   updated_at: string
 }
@@ -1488,6 +1507,7 @@ export interface RiskEvent {
   resolution_note?: string
   created_at: string
   updated_at: string
+  redacted?: boolean
 }
 
 export interface RiskSignal {

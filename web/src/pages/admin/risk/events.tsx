@@ -29,8 +29,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useAuth } from "@/hooks/use-auth"
 import { useI18n } from "@/i18n"
 import { admin, type RiskEvent } from "@/lib/api"
+import { riskCapabilities } from "@/lib/risk-access"
 import { formatDate } from "@/lib/utils"
 import { decisionTone, label, prettyJSON, RISK_DECISIONS, RISK_SEVERITIES, riskErrorText, severityTone } from "./shared"
 
@@ -66,11 +68,15 @@ function localToISO(value: string): string {
 
 function EventDetailDialog({
   eventId,
+  canReadEvidence,
+  canTriage,
   onClose,
   onAck,
   onAction,
 }: {
   eventId: string
+  canReadEvidence: boolean
+  canTriage: boolean
   onClose: () => void
   onAck: (event: RiskEvent) => void
   onAction: (event: RiskEvent, action: "resolve" | "dismiss") => void
@@ -108,18 +114,22 @@ function EventDetailDialog({
                   <p className="text-muted-foreground">{t("risk.reasonCode")}</p>
                   <code className="text-xs">{event.reason_code || "-"}</code>
                 </div>
-                <div>
-                  <p className="text-muted-foreground">{t("risk.license")}</p>
-                  <code className="text-xs break-all">{event.license_id || "-"}</code>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">{t("risk.ip")}</p>
-                  <code className="text-xs break-all">{event.ip_address || "-"}</code>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">{t("risk.deviceRef")}</p>
-                  <code className="text-xs break-all">{event.device_ref || "-"}</code>
-                </div>
+                {canReadEvidence && (
+                  <>
+                    <div>
+                      <p className="text-muted-foreground">{t("risk.license")}</p>
+                      <code className="text-xs break-all">{event.license_id || "-"}</code>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">{t("risk.ip")}</p>
+                      <code className="text-xs break-all">{event.ip_address || "-"}</code>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground">{t("risk.deviceRef")}</p>
+                      <code className="text-xs break-all">{event.device_ref || "-"}</code>
+                    </div>
+                  </>
+                )}
                 <div>
                   <p className="text-muted-foreground">{t("risk.occurrences")}</p>
                   <p>{event.occurrences}</p>
@@ -133,19 +143,21 @@ function EventDetailDialog({
                   <p>{formatDate(event.last_seen_at)}</p>
                 </div>
               </div>
-              {event.internal_reason && (
+              {canReadEvidence && event.internal_reason && (
                 <div>
                   <p className="mb-1 text-sm font-medium">{t("risk.internalReason")}</p>
                   <p className="rounded-md bg-muted p-3 text-sm">{event.internal_reason}</p>
                 </div>
               )}
-              <div>
-                <p className="mb-1 text-sm font-medium">{t("risk.context")}</p>
-                <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs">
-                  {prettyJSON(event.context || {})}
-                </pre>
-              </div>
-              {(event.resolved_at || event.resolution_note) && (
+              {canReadEvidence && (
+                <div>
+                  <p className="mb-1 text-sm font-medium">{t("risk.context")}</p>
+                  <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs">
+                    {prettyJSON(event.context || {})}
+                  </pre>
+                </div>
+              )}
+              {canReadEvidence && (event.resolved_at || event.resolution_note) && (
                 <div className="rounded-md border p-3 text-sm">
                   <p className="font-medium">{t("risk.disposition")}</p>
                   <p className="mt-1 text-muted-foreground">
@@ -158,7 +170,7 @@ function EventDetailDialog({
             </div>
           )}
         </DialogBody>
-        {event && event.status !== "resolved" && event.status !== "dismissed" && (
+        {canTriage && event && event.status !== "resolved" && event.status !== "dismissed" && (
           <DialogFooter>
             {event.status === "open" && (
               <Button variant="outline" onClick={() => onAck(event)}>
@@ -233,6 +245,8 @@ function EventActionDialog({
 
 export function RiskEventsTab({ productId }: { productId: string }) {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const caps = riskCapabilities(user)
   const qc = useQueryClient()
   const [draft, setDraft] = useState<EventFilters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<EventFilters>(EMPTY_FILTERS)
@@ -250,9 +264,9 @@ export function RiskEventsTab({ productId }: { productId: string }) {
         severity: filters.severity || undefined,
         decision: filters.decision || undefined,
         rule_key: filters.rule_key.trim() || undefined,
-        ip: filters.ip.trim() || undefined,
-        device_ref: filters.device_ref.trim() || undefined,
-        license_id: filters.license_id.trim() || undefined,
+        ip: (caps.canReadEvidence && filters.ip.trim()) || undefined,
+        device_ref: (caps.canReadEvidence && filters.device_ref.trim()) || undefined,
+        license_id: (caps.canReadEvidence && filters.license_id.trim()) || undefined,
         from: filters.from || undefined,
         to: filters.to || undefined,
         ...pg.params,
@@ -323,9 +337,9 @@ export function RiskEventsTab({ productId }: { productId: string }) {
         severity: filters.severity || undefined,
         decision: filters.decision || undefined,
         rule_key: filters.rule_key.trim() || undefined,
-        ip: filters.ip.trim() || undefined,
-        device_ref: filters.device_ref.trim() || undefined,
-        license_id: filters.license_id.trim() || undefined,
+        ip: (caps.canReadEvidence && filters.ip.trim()) || undefined,
+        device_ref: (caps.canReadEvidence && filters.device_ref.trim()) || undefined,
+        license_id: (caps.canReadEvidence && filters.license_id.trim()) || undefined,
         from: filters.from || undefined,
         to: filters.to || undefined,
         format,
@@ -455,14 +469,16 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                 <RotateCcw className="h-4 w-4" /> {t("risk.clear")}
               </Button>
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" disabled={!!exporting} onClick={() => exportEvents("csv")}>
-                <Download className="h-4 w-4" /> {exporting === "csv" ? t("risk.exporting") : "CSV"}
-              </Button>
-              <Button variant="outline" disabled={!!exporting} onClick={() => exportEvents("json")}>
-                <Download className="h-4 w-4" /> {exporting === "json" ? t("risk.exporting") : "JSON"}
-              </Button>
-            </div>
+            {caps.canExport && (
+              <div className="flex gap-2">
+                <Button variant="outline" disabled={!!exporting} onClick={() => exportEvents("csv")}>
+                  <Download className="h-4 w-4" /> {exporting === "csv" ? t("risk.exporting") : "CSV"}
+                </Button>
+                <Button variant="outline" disabled={!!exporting} onClick={() => exportEvents("json")}>
+                  <Download className="h-4 w-4" /> {exporting === "json" ? t("risk.exporting") : "JSON"}
+                </Button>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -480,7 +496,7 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                   <DataTableRow>
                     <DataTableHead>{t("risk.severity")}</DataTableHead>
                     <DataTableHead>{t("risk.rule")}</DataTableHead>
-                    <DataTableHead>{t("risk.subject")}</DataTableHead>
+                    {caps.canReadEvidence && <DataTableHead>{t("risk.subject")}</DataTableHead>}
                     <DataTableHead>{t("risk.decision")}</DataTableHead>
                     <DataTableHead className="text-right">{t("risk.score")}</DataTableHead>
                     <DataTableHead className="text-right">{t("risk.occurrences")}</DataTableHead>
@@ -490,7 +506,9 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                   </DataTableRow>
                 </DataTableHeader>
                 <DataTableBody>
-                  {events.length === 0 && <DataTableEmpty colSpan={9} message={t("risk.eventsEmpty")} />}
+                  {events.length === 0 && (
+                    <DataTableEmpty colSpan={caps.canReadEvidence ? 9 : 8} message={t("risk.eventsEmpty")} />
+                  )}
                   {events.map((event) => (
                     <DataTableRow key={event.id}>
                       <DataTableCell>
@@ -504,16 +522,20 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                           </p>
                         )}
                       </DataTableCell>
-                      <DataTableCell>
-                        {event.license_id && <p className="max-w-40 truncate font-mono text-xs">{event.license_id}</p>}
-                        {event.ip_address && <p className="font-mono text-xs">{event.ip_address}</p>}
-                        {event.device_ref && (
-                          <p className="max-w-40 truncate font-mono text-xs text-muted-foreground">
-                            {event.device_ref}
-                          </p>
-                        )}
-                        {!event.license_id && !event.ip_address && !event.device_ref && "-"}
-                      </DataTableCell>
+                      {caps.canReadEvidence && (
+                        <DataTableCell>
+                          {event.license_id && (
+                            <p className="max-w-40 truncate font-mono text-xs">{event.license_id}</p>
+                          )}
+                          {event.ip_address && <p className="font-mono text-xs">{event.ip_address}</p>}
+                          {event.device_ref && (
+                            <p className="max-w-40 truncate font-mono text-xs text-muted-foreground">
+                              {event.device_ref}
+                            </p>
+                          )}
+                          {!event.license_id && !event.ip_address && !event.device_ref && "-"}
+                        </DataTableCell>
+                      )}
                       <DataTableCell>
                         <Badge className={decisionTone(event.decision)}>{label(t, "decision", event.decision)}</Badge>
                       </DataTableCell>
@@ -533,7 +555,7 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {event.status === "open" && (
+                          {caps.canTriage && event.status === "open" && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -544,7 +566,7 @@ export function RiskEventsTab({ productId }: { productId: string }) {
                               <CheckCheck className="h-4 w-4" />
                             </Button>
                           )}
-                          {event.status !== "resolved" && event.status !== "dismissed" && (
+                          {caps.canTriage && event.status !== "resolved" && event.status !== "dismissed" && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -578,6 +600,8 @@ export function RiskEventsTab({ productId }: { productId: string }) {
       {selectedId && (
         <EventDetailDialog
           eventId={selectedId}
+          canReadEvidence={caps.canReadEvidence}
+          canTriage={caps.canTriage}
           onClose={() => setSelectedId(null)}
           onAck={(event) => ackMut.mutate(event)}
           onAction={(event, action) => setActionTarget({ event, action })}

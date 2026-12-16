@@ -10,6 +10,8 @@ interface AuthUser {
   name: string
   avatar_url: string
   is_admin: boolean
+  is_system_admin: boolean
+  admin_role: string
   role: string // "owner" | "admin" | "user"
   password_set: boolean
 }
@@ -59,7 +61,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const u = await auth.me()
       settleIdentity(u.id)
-      setUser({ ...u, role: u.role || "user" })
+      setUser({
+        ...u,
+        role: u.role || "user",
+        is_system_admin: !!u.is_system_admin,
+        admin_role: u.admin_role || "",
+      })
       setUnavailable(false)
       attempt.current = 0
     } catch (e) {

@@ -75,7 +75,13 @@ function decisionTone(decision: DeviceTransferDecision): string {
   }
 }
 
-export function RiskDeviceTransfersSection({ productId }: { productId: string }) {
+export function RiskDeviceTransfersSection({
+  productId,
+  canViewTransfers = false,
+}: {
+  productId: string
+  canViewTransfers?: boolean
+}) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const [draft, setDraft] = useState<TransferDraft | null>(null)
@@ -87,6 +93,7 @@ export function RiskDeviceTransfersSection({ productId }: { productId: string })
     queryFn: () => admin.listDeviceTransferPolicies({ product_id: productId || undefined }),
   })
   const events = useQuery({
+    enabled: canViewTransfers,
     queryKey: ["admin", "risk", "device-transfers", productId, eventsPager.params],
     queryFn: () =>
       admin.listDeviceTransfers({
@@ -254,70 +261,72 @@ export function RiskDeviceTransfersSection({ productId }: { productId: string })
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("risk.deviceTransferEventsTitle")}</CardTitle>
-          <CardDescription>{t("risk.deviceTransferEventsDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <DataTable>
-            <DataTableHeader>
-              <DataTableRow>
-                <DataTableHead>{t("risk.createdAt")}</DataTableHead>
-                <DataTableHead>{t("risk.license")}</DataTableHead>
-                <DataTableHead>{t("risk.deviceRef")}</DataTableHead>
-                <DataTableHead>{t("risk.ip")}</DataTableHead>
-                <DataTableHead>{t("risk.deviceTransferPolicy")}</DataTableHead>
-                <DataTableHead>{t("risk.decision")}</DataTableHead>
-                <DataTableHead>{t("risk.reason")}</DataTableHead>
-              </DataTableRow>
-            </DataTableHeader>
-            <DataTableBody>
-              {events.isLoading && <DataTableEmpty colSpan={7} message={t("common.loading")} />}
-              {!events.isLoading && eventResult.items.length === 0 && (
-                <DataTableEmpty colSpan={7} message={t("risk.deviceTransferEventsEmpty")} />
-              )}
-              {eventResult.items.map((row) => (
-                <DataTableRow key={row.id}>
-                  <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                    {formatDate(row.created_at)}
-                  </DataTableCell>
-                  <DataTableCell>
-                    <code className="text-xs">{row.license_id}</code>
-                  </DataTableCell>
-                  <DataTableCell>
-                    <code className="text-xs">{row.device_ref || "—"}</code>
-                  </DataTableCell>
-                  <DataTableCell>
-                    <code className="text-xs">{row.ip_address || "—"}</code>
-                  </DataTableCell>
-                  <DataTableCell className="text-xs">
-                    {row.policy_scope_type
-                      ? `${label(t, "scope", row.policy_scope_type)}${row.policy_scope_id ? ` · ${row.policy_scope_id}` : ""}`
-                      : "—"}
-                  </DataTableCell>
-                  <DataTableCell>
-                    <Badge className={decisionTone(row.decision)}>
-                      {t(`risk.deviceTransferDecision.${row.decision}` as TranslationKeys)}
-                    </Badge>
-                  </DataTableCell>
-                  <DataTableCell className="text-xs">
-                    {row.reason_code ? t(`risk.deviceTransferReason.${row.reason_code}` as TranslationKeys) : "—"}
-                  </DataTableCell>
+      {canViewTransfers && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("risk.deviceTransferEventsTitle")}</CardTitle>
+            <CardDescription>{t("risk.deviceTransferEventsDesc")}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <DataTable>
+              <DataTableHeader>
+                <DataTableRow>
+                  <DataTableHead>{t("risk.createdAt")}</DataTableHead>
+                  <DataTableHead>{t("risk.license")}</DataTableHead>
+                  <DataTableHead>{t("risk.deviceRef")}</DataTableHead>
+                  <DataTableHead>{t("risk.ip")}</DataTableHead>
+                  <DataTableHead>{t("risk.deviceTransferPolicy")}</DataTableHead>
+                  <DataTableHead>{t("risk.decision")}</DataTableHead>
+                  <DataTableHead>{t("risk.reason")}</DataTableHead>
                 </DataTableRow>
-              ))}
-            </DataTableBody>
-          </DataTable>
-          <DataTablePagination
-            page={eventsPager.page}
-            totalPages={eventResult.totalPages}
-            total={eventResult.total}
-            pageSize={eventsPager.pageSize}
-            onPageChange={eventsPager.setPage}
-            onPageSizeChange={eventsPager.setPageSize}
-          />
-        </CardContent>
-      </Card>
+              </DataTableHeader>
+              <DataTableBody>
+                {events.isLoading && <DataTableEmpty colSpan={7} message={t("common.loading")} />}
+                {!events.isLoading && eventResult.items.length === 0 && (
+                  <DataTableEmpty colSpan={7} message={t("risk.deviceTransferEventsEmpty")} />
+                )}
+                {eventResult.items.map((row) => (
+                  <DataTableRow key={row.id}>
+                    <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                      {formatDate(row.created_at)}
+                    </DataTableCell>
+                    <DataTableCell>
+                      <code className="text-xs">{row.license_id}</code>
+                    </DataTableCell>
+                    <DataTableCell>
+                      <code className="text-xs">{row.device_ref || "—"}</code>
+                    </DataTableCell>
+                    <DataTableCell>
+                      <code className="text-xs">{row.ip_address || "—"}</code>
+                    </DataTableCell>
+                    <DataTableCell className="text-xs">
+                      {row.policy_scope_type
+                        ? `${label(t, "scope", row.policy_scope_type)}${row.policy_scope_id ? ` · ${row.policy_scope_id}` : ""}`
+                        : "—"}
+                    </DataTableCell>
+                    <DataTableCell>
+                      <Badge className={decisionTone(row.decision)}>
+                        {t(`risk.deviceTransferDecision.${row.decision}` as TranslationKeys)}
+                      </Badge>
+                    </DataTableCell>
+                    <DataTableCell className="text-xs">
+                      {row.reason_code ? t(`risk.deviceTransferReason.${row.reason_code}` as TranslationKeys) : "—"}
+                    </DataTableCell>
+                  </DataTableRow>
+                ))}
+              </DataTableBody>
+            </DataTable>
+            <DataTablePagination
+              page={eventsPager.page}
+              totalPages={eventResult.totalPages}
+              total={eventResult.total}
+              pageSize={eventsPager.pageSize}
+              onPageChange={eventsPager.setPage}
+              onPageSizeChange={eventsPager.setPageSize}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Dialog open={!!draft} onOpenChange={(open) => !open && setDraft(null)}>
         <DialogContent className="max-w-xl">

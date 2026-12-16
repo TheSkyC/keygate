@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/hooks/use-auth"
 import { SITE_CONFIG_KEY } from "@/hooks/use-site-config"
-import { isLocale, localeOptions, useI18n } from "@/i18n"
+import { isLocale, localeOptions, type TranslationKeys, useI18n } from "@/i18n"
 import { admin } from "@/lib/api"
 import EmailTemplatesManager from "@/pages/admin/email-templates"
 
@@ -750,6 +750,24 @@ export default function SettingsPage() {
   )
 }
 
+const TEAM_ROLES: { value: string; labelKey: TranslationKeys }[] = [
+  { value: "owner", labelKey: "team.roleOwner" },
+  { value: "admin", labelKey: "team.roleAdmin" },
+  { value: "risk_viewer", labelKey: "team.roleRiskViewer" },
+  { value: "risk_analyst", labelKey: "team.roleRiskAnalyst" },
+  { value: "risk_operator", labelKey: "team.roleRiskOperator" },
+  { value: "risk_policy_admin", labelKey: "team.roleRiskPolicy" },
+]
+
+const TEAM_ROLE_LABELS: Record<string, TranslationKeys> = {
+  owner: "team.roleOwner",
+  admin: "team.roleAdmin",
+  risk_viewer: "team.roleRiskViewer",
+  risk_analyst: "team.roleRiskAnalyst",
+  risk_operator: "team.roleRiskOperator",
+  risk_policy_admin: "team.roleRiskPolicy",
+}
+
 function TeamManagement() {
   const { t } = useI18n()
   const { user } = useAuth()
@@ -816,7 +834,13 @@ function TeamManagement() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={m.role === "owner" ? "default" : "secondary"}>{m.role}</Badge>
+                    <Badge variant={m.role === "owner" ? "default" : "secondary"}>
+                      {(() => {
+                        const effective = m.admin_role || m.role
+                        const key = TEAM_ROLE_LABELS[effective]
+                        return key ? t(key) : effective
+                      })()}
+                    </Badge>
                     {isOwner && m.id !== user?.id && (
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
@@ -878,8 +902,11 @@ function TeamManagement() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="admin">Admin</SelectItem>
-                    <SelectItem value="owner">Owner</SelectItem>
+                    {TEAM_ROLES.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {t(item.labelKey)}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>

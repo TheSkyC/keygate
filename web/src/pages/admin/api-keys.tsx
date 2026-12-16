@@ -38,7 +38,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { useI18n } from "@/i18n"
+import { type TranslationKeys, useI18n } from "@/i18n"
 import { admin } from "@/lib/api"
 import { formatDate } from "@/lib/utils"
 
@@ -301,12 +301,18 @@ export default function APIKeysPage() {
 // here so admins can grant them via UI, not just curl.
 const SCOPE_OPTIONS: {
   value: string
-  labelKey: "apiKeys.scopeAdmin" | "apiKeys.scopeLicensesWrite" | "apiKeys.scopeReleasesWrite"
-  descKey: "apiKeys.scopeAdminDesc" | "apiKeys.scopeLicensesWriteDesc" | "apiKeys.scopeReleasesWriteDesc"
+  labelKey: TranslationKeys
+  descKey: TranslationKeys
 }[] = [
   { value: "admin", labelKey: "apiKeys.scopeAdmin", descKey: "apiKeys.scopeAdminDesc" },
   { value: "licenses:write", labelKey: "apiKeys.scopeLicensesWrite", descKey: "apiKeys.scopeLicensesWriteDesc" },
   { value: "releases:write", labelKey: "apiKeys.scopeReleasesWrite", descKey: "apiKeys.scopeReleasesWriteDesc" },
+  { value: "risk:read", labelKey: "apiKeys.scopeRiskRead", descKey: "apiKeys.scopeRiskReadDesc" },
+  { value: "risk:evidence:read", labelKey: "apiKeys.scopeRiskEvidence", descKey: "apiKeys.scopeRiskEvidenceDesc" },
+  { value: "risk:write", labelKey: "apiKeys.scopeRiskWrite", descKey: "apiKeys.scopeRiskWriteDesc" },
+  { value: "risk:policy:write", labelKey: "apiKeys.scopeRiskPolicy", descKey: "apiKeys.scopeRiskPolicyDesc" },
+  { value: "risk:signal:write", labelKey: "apiKeys.scopeRiskSignal", descKey: "apiKeys.scopeRiskSignalDesc" },
+  { value: "risk:export", labelKey: "apiKeys.scopeRiskExport", descKey: "apiKeys.scopeRiskExportDesc" },
 ]
 
 function CreateAPIKeyDialog({
@@ -356,8 +362,8 @@ function CreateAPIKeyDialog({
               setError(t("apiKeys.atLeastOneScope"))
               return
             }
-            // A binding limits a licenses:write or releases:write key
-            // to one product. An admin key always spans every product
+            // A binding limits a scoped key to one product. An admin key
+            // always spans every product
             // and the server refuses a bound one, so the (hidden)
             // selection is never sent with it.
             onSubmit({

@@ -29,8 +29,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useAuth } from "@/hooks/use-auth"
 import { useI18n } from "@/i18n"
 import { admin, type RiskIPLabel, type RiskRestriction, type RiskScopeType, type RiskSubjectType } from "@/lib/api"
+import { riskCapabilities } from "@/lib/risk-access"
 import { formatDate } from "@/lib/utils"
 import { RevokeRestrictionDialog, RiskRestrictionDialog } from "./restriction-dialogs"
 import { label, RISK_SCOPES, RISK_SUBJECTS, riskErrorText } from "./shared"
@@ -313,6 +315,8 @@ function CreateRestrictionTargetDialog({
 
 export function RiskNetworkTab({ productId }: { productId: string }) {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const caps = riskCapabilities(user)
   const [editingLabel, setEditingLabel] = useState<RiskIPLabel | null>(null)
   const [creatingLabel, setCreatingLabel] = useState(false)
   const [deletingLabel, setDeletingLabel] = useState<RiskIPLabel | null>(null)
@@ -339,6 +343,7 @@ export function RiskNetworkTab({ productId }: { productId: string }) {
   const [filters, setFilters] = useState(draft)
   const restrictionPg = useServerPagination(20, [productId, filters])
   const restrictionsQuery = useQuery({
+    enabled: caps.canReadEvidence,
     queryKey: ["admin", "risk", "restrictions", productId, filters, restrictionPg.page, restrictionPg.pageSize],
     queryFn: () =>
       admin.listRiskRestrictions({
@@ -444,128 +449,132 @@ export function RiskNetworkTab({ productId }: { productId: string }) {
           )}
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div>
-            <CardTitle>{t("risk.restrictionsTitle")}</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">{t("risk.restrictionsDesc")}</p>
-          </div>
-          <Button onClick={() => setChoosingTarget(true)}>
-            <Ban className="h-4 w-4" /> {t("risk.addRestriction")}
-          </Button>
-        </CardHeader>
-        <CardContent className="space-y-4 p-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-40 space-y-1">
-              <Label>{t("risk.status")}</Label>
-              <Select value={draft.status} onValueChange={(v) => setDraft((f) => ({ ...f, status: v }))}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {["active", "all", "expired", "revoked"].map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {v === "all" ? t("common.all") : t(`risk.restrictionStatus.${v}` as Parameters<typeof t>[0])}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+      {caps.canReadEvidence && (
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-4">
+            <div>
+              <CardTitle>{t("risk.restrictionsTitle")}</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">{t("risk.restrictionsDesc")}</p>
             </div>
-            <div className="w-40 space-y-1">
-              <Label>{t("risk.subjectType")}</Label>
-              <Select
-                value={draft.subject_type || "all"}
-                onValueChange={(v) => setDraft((f) => ({ ...f, subject_type: v === "all" ? "" : v }))}
+            {caps.canDispose && (
+              <Button onClick={() => setChoosingTarget(true)}>
+                <Ban className="h-4 w-4" /> {t("risk.addRestriction")}
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-4 p-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-40 space-y-1">
+                <Label>{t("risk.status")}</Label>
+                <Select value={draft.status} onValueChange={(v) => setDraft((f) => ({ ...f, status: v }))}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["active", "all", "expired", "revoked"].map((v) => (
+                      <SelectItem key={v} value={v}>
+                        {v === "all" ? t("common.all") : t(`risk.restrictionStatus.${v}` as Parameters<typeof t>[0])}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="w-40 space-y-1">
+                <Label>{t("risk.subjectType")}</Label>
+                <Select
+                  value={draft.subject_type || "all"}
+                  onValueChange={(v) => setDraft((f) => ({ ...f, subject_type: v === "all" ? "" : v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{t("common.all")}</SelectItem>
+                    {RISK_SUBJECTS.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {label(t, "subject", s)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button onClick={() => setFilters(draft)}>
+                <Search className="h-4 w-4" /> {t("common.filter")}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const empty = { status: "active", subject_type: "" }
+                  setDraft(empty)
+                  setFilters(empty)
+                }}
               >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t("common.all")}</SelectItem>
-                  {RISK_SUBJECTS.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {label(t, "subject", s)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <RotateCcw className="h-4 w-4" /> {t("risk.clear")}
+              </Button>
             </div>
-            <Button onClick={() => setFilters(draft)}>
-              <Search className="h-4 w-4" /> {t("common.filter")}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => {
-                const empty = { status: "active", subject_type: "" }
-                setDraft(empty)
-                setFilters(empty)
-              }}
-            >
-              <RotateCcw className="h-4 w-4" /> {t("risk.clear")}
-            </Button>
-          </div>
-          {restrictionsQuery.error && (
-            <p className="text-sm text-destructive">{riskErrorText(restrictionsQuery.error, t)}</p>
-          )}
-          <DataTable>
-            <DataTableHeader>
-              <DataTableRow>
-                <DataTableHead>{t("risk.subject")}</DataTableHead>
-                <DataTableHead>{t("risk.action")}</DataTableHead>
-                <DataTableHead>{t("risk.reason")}</DataTableHead>
-                <DataTableHead>{t("risk.source")}</DataTableHead>
-                <DataTableHead>{t("risk.status")}</DataTableHead>
-                <DataTableHead>{t("risk.expiresAt")}</DataTableHead>
-                <DataTableHead className="text-right">{t("common.actions")}</DataTableHead>
-              </DataTableRow>
-            </DataTableHeader>
-            <DataTableBody>
-              {restrictions.length === 0 && <DataTableEmpty colSpan={7} message={t("risk.restrictionsEmpty")} />}
-              {restrictions.map((item) => (
-                <DataTableRow key={item.id}>
-                  <DataTableCell>
-                    <Badge variant="outline">{label(t, "subject", item.subject_type)}</Badge>
-                    <p className="mt-1 max-w-52 truncate font-mono text-xs">{item.subject_id}</p>
-                  </DataTableCell>
-                  <DataTableCell>{label(t, "action", item.action)}</DataTableCell>
-                  <DataTableCell className="max-w-xs truncate" title={item.reason}>
-                    {item.reason}
-                  </DataTableCell>
-                  <DataTableCell>{item.source}</DataTableCell>
-                  <DataTableCell>{item.status}</DataTableCell>
-                  <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                    {formatDate(item.expires_at)}
-                  </DataTableCell>
-                  <DataTableCell>
-                    <div className="flex justify-end">
-                      {item.status === "active" && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title={t("risk.revokeRestriction")}
-                          onClick={() => setRevoking(item)}
-                        >
-                          <Ban className="h-4 w-4 text-destructive" />
-                        </Button>
-                      )}
-                    </div>
-                  </DataTableCell>
+            {restrictionsQuery.error && (
+              <p className="text-sm text-destructive">{riskErrorText(restrictionsQuery.error, t)}</p>
+            )}
+            <DataTable>
+              <DataTableHeader>
+                <DataTableRow>
+                  <DataTableHead>{t("risk.subject")}</DataTableHead>
+                  <DataTableHead>{t("risk.action")}</DataTableHead>
+                  <DataTableHead>{t("risk.reason")}</DataTableHead>
+                  <DataTableHead>{t("risk.source")}</DataTableHead>
+                  <DataTableHead>{t("risk.status")}</DataTableHead>
+                  <DataTableHead>{t("risk.expiresAt")}</DataTableHead>
+                  <DataTableHead className="text-right">{t("common.actions")}</DataTableHead>
                 </DataTableRow>
-              ))}
-            </DataTableBody>
-          </DataTable>
-          {restrictionTotal > 0 && (
-            <DataTablePagination
-              page={restrictionPg.page}
-              totalPages={restrictionPages}
-              total={restrictionTotal}
-              pageSize={restrictionPg.pageSize}
-              onPageChange={restrictionPg.setPage}
-              onPageSizeChange={restrictionPg.setPageSize}
-            />
-          )}
-        </CardContent>
-      </Card>
+              </DataTableHeader>
+              <DataTableBody>
+                {restrictions.length === 0 && <DataTableEmpty colSpan={7} message={t("risk.restrictionsEmpty")} />}
+                {restrictions.map((item) => (
+                  <DataTableRow key={item.id}>
+                    <DataTableCell>
+                      <Badge variant="outline">{label(t, "subject", item.subject_type)}</Badge>
+                      <p className="mt-1 max-w-52 truncate font-mono text-xs">{item.subject_id}</p>
+                    </DataTableCell>
+                    <DataTableCell>{label(t, "action", item.action)}</DataTableCell>
+                    <DataTableCell className="max-w-xs truncate" title={item.reason}>
+                      {item.reason}
+                    </DataTableCell>
+                    <DataTableCell>{item.source}</DataTableCell>
+                    <DataTableCell>{item.status}</DataTableCell>
+                    <DataTableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                      {formatDate(item.expires_at)}
+                    </DataTableCell>
+                    <DataTableCell>
+                      <div className="flex justify-end">
+                        {caps.canDispose && item.status === "active" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title={t("risk.revokeRestriction")}
+                            onClick={() => setRevoking(item)}
+                          >
+                            <Ban className="h-4 w-4 text-destructive" />
+                          </Button>
+                        )}
+                      </div>
+                    </DataTableCell>
+                  </DataTableRow>
+                ))}
+              </DataTableBody>
+            </DataTable>
+            {restrictionTotal > 0 && (
+              <DataTablePagination
+                page={restrictionPg.page}
+                totalPages={restrictionPages}
+                total={restrictionTotal}
+                pageSize={restrictionPg.pageSize}
+                onPageChange={restrictionPg.setPage}
+                onPageSizeChange={restrictionPg.setPageSize}
+              />
+            )}
+          </CardContent>
+        </Card>
+      )}
       {creatingLabel && <LabelDialog editing={null} productId={productId} onClose={() => setCreatingLabel(false)} />}
       {editingLabel && (
         <LabelDialog editing={editingLabel} productId={productId} onClose={() => setEditingLabel(null)} />

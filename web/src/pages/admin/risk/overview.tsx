@@ -14,8 +14,10 @@ import {
   DataTableHeader,
   DataTableRow,
 } from "@/components/ui/data-table"
+import { useAuth } from "@/hooks/use-auth"
 import { useI18n } from "@/i18n"
 import { admin } from "@/lib/api"
+import { riskCapabilities } from "@/lib/risk-access"
 import { dateLocale, formatDate } from "@/lib/utils"
 import { label, riskErrorText, severityTone, stateTone } from "./shared"
 
@@ -50,6 +52,8 @@ function MetricCard({
 
 export function RiskOverviewTab({ productId }: { productId: string }) {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const caps = riskCapabilities(user)
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin", "risk", "overview", productId],
     queryFn: () => admin.getRiskOverview({ product_id: productId || undefined }),
@@ -172,48 +176,52 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
       </Card>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("risk.overview.topLicenses")}</CardTitle>
-            <CardDescription>{t("risk.overview.topLicensesDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <DataTable className="rounded-none border-0">
-              <DataTableHeader>
-                <DataTableRow>
-                  <DataTableHead>{t("risk.license")}</DataTableHead>
-                  <DataTableHead>{t("risk.state")}</DataTableHead>
-                  <DataTableHead className="text-right">{t("risk.score")}</DataTableHead>
-                  <DataTableHead className="text-right">{t("risk.openEventsShort")}</DataTableHead>
-                </DataTableRow>
-              </DataTableHeader>
-              <DataTableBody>
-                {topLicenses.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopLicenses")} />}
-                {topLicenses.map((row) => (
-                  <DataTableRow key={row.license_id}>
-                    <DataTableCell>
-                      <Link
-                        to={`/admin/licenses?id=${encodeURIComponent(row.license_id)}`}
-                        className="font-mono text-xs text-primary hover:underline"
-                      >
-                        {row.license_id.slice(0, 12)}
-                      </Link>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {row.product_name || "-"}
-                        {row.plan_name ? ` / ${row.plan_name}` : ""}
-                      </p>
-                    </DataTableCell>
-                    <DataTableCell>
-                      <Badge className={stateTone(row.risk_state)}>{label(t, "state", row.risk_state)}</Badge>
-                    </DataTableCell>
-                    <DataTableCell className="text-right font-semibold tabular-nums">{row.risk_score}</DataTableCell>
-                    <DataTableCell className="text-right tabular-nums">{row.open_events}</DataTableCell>
+        {caps.canReadEvidence && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("risk.overview.topLicenses")}</CardTitle>
+              <CardDescription>{t("risk.overview.topLicensesDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <DataTable className="rounded-none border-0">
+                <DataTableHeader>
+                  <DataTableRow>
+                    <DataTableHead>{t("risk.license")}</DataTableHead>
+                    <DataTableHead>{t("risk.state")}</DataTableHead>
+                    <DataTableHead className="text-right">{t("risk.score")}</DataTableHead>
+                    <DataTableHead className="text-right">{t("risk.openEventsShort")}</DataTableHead>
                   </DataTableRow>
-                ))}
-              </DataTableBody>
-            </DataTable>
-          </CardContent>
-        </Card>
+                </DataTableHeader>
+                <DataTableBody>
+                  {topLicenses.length === 0 && (
+                    <DataTableEmpty colSpan={4} message={t("risk.overview.noTopLicenses")} />
+                  )}
+                  {topLicenses.map((row) => (
+                    <DataTableRow key={row.license_id}>
+                      <DataTableCell>
+                        <Link
+                          to={`/admin/licenses?id=${encodeURIComponent(row.license_id)}`}
+                          className="font-mono text-xs text-primary hover:underline"
+                        >
+                          {row.license_id.slice(0, 12)}
+                        </Link>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {row.product_name || "-"}
+                          {row.plan_name ? ` / ${row.plan_name}` : ""}
+                        </p>
+                      </DataTableCell>
+                      <DataTableCell>
+                        <Badge className={stateTone(row.risk_state)}>{label(t, "state", row.risk_state)}</Badge>
+                      </DataTableCell>
+                      <DataTableCell className="text-right font-semibold tabular-nums">{row.risk_score}</DataTableCell>
+                      <DataTableCell className="text-right tabular-nums">{row.open_events}</DataTableCell>
+                    </DataTableRow>
+                  ))}
+                </DataTableBody>
+              </DataTable>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
@@ -245,39 +253,41 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("risk.overview.topIPs")}</CardTitle>
-            <CardDescription>{t("risk.overview.topIPsDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <DataTable className="rounded-none border-0">
-              <DataTableHeader>
-                <DataTableRow>
-                  <DataTableHead>{t("risk.ip")}</DataTableHead>
-                  <DataTableHead>{t("risk.state")}</DataTableHead>
-                  <DataTableHead className="text-right">{t("risk.licenses")}</DataTableHead>
-                  <DataTableHead className="text-right">{t("risk.blocked")}</DataTableHead>
-                </DataTableRow>
-              </DataTableHeader>
-              <DataTableBody>
-                {topIPs.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopIPs")} />}
-                {topIPs.map((row) => (
-                  <DataTableRow key={row.ip_address}>
-                    <DataTableCell>
-                      <code className="text-xs">{row.ip_address}</code>
-                    </DataTableCell>
-                    <DataTableCell>
-                      <Badge className={stateTone(row.risk_state)}>{label(t, "state", row.risk_state)}</Badge>
-                    </DataTableCell>
-                    <DataTableCell className="text-right tabular-nums">{row.license_count}</DataTableCell>
-                    <DataTableCell className="text-right tabular-nums">{row.blocked_count}</DataTableCell>
+        {caps.canReadEvidence && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("risk.overview.topIPs")}</CardTitle>
+              <CardDescription>{t("risk.overview.topIPsDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <DataTable className="rounded-none border-0">
+                <DataTableHeader>
+                  <DataTableRow>
+                    <DataTableHead>{t("risk.ip")}</DataTableHead>
+                    <DataTableHead>{t("risk.state")}</DataTableHead>
+                    <DataTableHead className="text-right">{t("risk.licenses")}</DataTableHead>
+                    <DataTableHead className="text-right">{t("risk.blocked")}</DataTableHead>
                   </DataTableRow>
-                ))}
-              </DataTableBody>
-            </DataTable>
-          </CardContent>
-        </Card>
+                </DataTableHeader>
+                <DataTableBody>
+                  {topIPs.length === 0 && <DataTableEmpty colSpan={4} message={t("risk.overview.noTopIPs")} />}
+                  {topIPs.map((row) => (
+                    <DataTableRow key={row.ip_address}>
+                      <DataTableCell>
+                        <code className="text-xs">{row.ip_address}</code>
+                      </DataTableCell>
+                      <DataTableCell>
+                        <Badge className={stateTone(row.risk_state)}>{label(t, "state", row.risk_state)}</Badge>
+                      </DataTableCell>
+                      <DataTableCell className="text-right tabular-nums">{row.license_count}</DataTableCell>
+                      <DataTableCell className="text-right tabular-nums">{row.blocked_count}</DataTableCell>
+                    </DataTableRow>
+                  ))}
+                </DataTableBody>
+              </DataTable>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>

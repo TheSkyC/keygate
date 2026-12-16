@@ -35,6 +35,7 @@ import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet"
 import { useAuth } from "@/hooks/use-auth"
 import { useSiteConfig } from "@/hooks/use-site-config"
 import { useI18n } from "@/i18n"
+import { riskCapabilities } from "@/lib/risk-access"
 import { cn } from "@/lib/utils"
 
 export function AdminLayout() {
@@ -42,11 +43,12 @@ export function AdminLayout() {
   const { site_name, logo_url, attribution_text, attribution_url } = useSiteConfig()
   const { t } = useI18n()
   const [navOpen, setNavOpen] = useState(false)
+  const caps = riskCapabilities(user)
 
   type NavItem = { to: string; label: string; icon: React.ComponentType<{ className?: string }> }
   type NavGroup = { label: string; items: NavItem[] }
 
-  const adminNav: (NavItem | NavGroup)[] = [
+  const fullAdminNav: (NavItem | NavGroup)[] = [
     { to: "/admin", label: t("nav.dashboard"), icon: LayoutDashboard },
     {
       label: t("nav.catalog"),
@@ -80,6 +82,12 @@ export function AdminLayout() {
       ],
     },
   ]
+  // Delegated risk roles only receive the risk center. Everything else
+  // in the admin area is a system-admin surface and is also rejected by
+  // the server.
+  const adminNav: (NavItem | NavGroup)[] = caps.systemAdmin
+    ? fullAdminNav
+    : [{ to: "/admin/risk", label: t("nav.risk"), icon: ShieldAlert }]
   const location = useLocation()
 
   // Which nav entry the current URL belongs to. Same rule the sidebar
@@ -92,6 +100,9 @@ export function AdminLayout() {
   if (!user && unavailable) return <ServiceUnavailableScreen onRetry={refetch} />
   if (!user) return <Navigate to="/login" replace />
   if (!user.is_admin) return <Navigate to="/portal" replace />
+  if (!caps.systemAdmin && !location.pathname.startsWith("/admin/risk")) {
+    return <Navigate to="/admin/risk" replace />
+  }
 
   // Settings sits below the groups rather than in one, so it is built
   // here and rendered on its own further down.
@@ -101,7 +112,10 @@ export function AdminLayout() {
   // the nav list rather than being written out again, so a renamed
   // section renames here too. Longest path first: /admin matches
   // everything, so it has to lose to /admin/licenses when both fit.
-  const currentPage = [...adminNav.flatMap((e) => ("to" in e ? [e] : e.items)), settingsItem]
+  const currentPage = [
+    ...adminNav.flatMap((e) => ("to" in e ? [e] : e.items)),
+    ...(caps.systemAdmin ? [settingsItem] : []),
+  ]
     .sort((a, b) => b.to.length - a.to.length)
     .find((i) => isActive(i.to))
 
@@ -158,8 +172,8 @@ export function AdminLayout() {
           )
         })}
       </nav>
-      {/* Settings — fixed at bottom above user menu */}
-      <div className="px-2">{renderNavItem(settingsItem)}</div>
+      {/* Settings — fixed at bottom above user menu, system admins only */}
+      {caps.systemAdmin && <div className="px-2">{renderNavItem(settingsItem)}</div>}
       <a href="https://keygate.app/sponsorships" target="_blank" rel="noopener noreferrer" className="block px-2 pb-1">
         <div className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-pink-50 hover:text-pink-700 transition-colors">
           <Heart className="h-4 w-4 text-pink-500 fill-pink-500" />
@@ -237,7 +251,7 @@ export function AdminLayout() {
           {/* The link carries the accessible name, so the image inside
             it is decorative and must not announce the same thing
             again. */}
-          <Link to="/admin" className="shrink-0" aria-label={site_name}>
+          <Link to={caps.systemAdmin ? "/admin" : "/admin/risk"} className="shrink-0" aria-label={site_name}>
             <img src={logo_url || "/logo.svg"} alt="" className="h-6 w-6" />
           </Link>
           <span className="min-w-0 flex-1 truncate font-semibold tracking-tight">
@@ -280,6 +294,7 @@ export function PortalLayout() {
   const { site_name, logo_url, attribution_text, attribution_url } = useSiteConfig()
   const { t } = useI18n()
 
+  const caps = riskCapabilities(user)
   const portalNav = [
     { to: "/portal", label: t("nav.licenses"), icon: Key },
     { to: "/portal/account", label: t("nav.settings"), icon: User },
@@ -301,7 +316,7 @@ export function PortalLayout() {
           </Link>
           <div className="flex items-center gap-4">
             {user.is_admin && (
-              <Link to="/admin">
+              <Link to={caps.systemAdmin ? "/admin" : "/admin/risk"}>
                 <Button variant="outline" size="sm">
                   Admin Panel
                 </Button>

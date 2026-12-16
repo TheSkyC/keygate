@@ -719,6 +719,18 @@ const en = {
   "apiKeys.scopeLicensesWriteDesc": "Create, update, and manage licenses. For checkout/provisioning backends.",
   "apiKeys.scopeReleasesWrite": "Releases (write)",
   "apiKeys.scopeReleasesWriteDesc": "Push releases and artifacts. For CI/CD that ships builds.",
+  "apiKeys.scopeRiskRead": "Risk (read)",
+  "apiKeys.scopeRiskReadDesc": "View overview, events and rule catalog; raw evidence needs evidence access.",
+  "apiKeys.scopeRiskEvidence": "Risk evidence (read)",
+  "apiKeys.scopeRiskEvidenceDesc": "View raw IPs, device refs, cases, profiles and dispositions.",
+  "apiKeys.scopeRiskWrite": "Risk (write)",
+  "apiKeys.scopeRiskWriteDesc": "Triage events/cases, manage restrictions and reset escalations.",
+  "apiKeys.scopeRiskPolicy": "Risk policy (write)",
+  "apiKeys.scopeRiskPolicyDesc": "Manage policies, guardrails, network labels and transfer policies.",
+  "apiKeys.scopeRiskSignal": "Risk signals (write)",
+  "apiKeys.scopeRiskSignalDesc": "Let customer backends submit custom risk signals.",
+  "apiKeys.scopeRiskExport": "Risk export",
+  "apiKeys.scopeRiskExportDesc": "Export risk events with raw evidence as CSV or JSON.",
   "apiKeys.atLeastOneScope": "Pick at least one scope.",
 
   // Webhooks
@@ -817,7 +829,7 @@ const en = {
 
   // Team
   "team.title": "Team",
-  "team.subtitle": "Manage platform administrators.",
+  "team.subtitle": "Manage platform admins and risk roles.",
   "team.invite": "Invite Member",
   "team.email": "Email address",
   "team.role": "Role",
@@ -827,6 +839,12 @@ const en = {
   "team.invited": "Member invited successfully.",
   "team.removed": "Member removed.",
   "team.ownerOnly": "Only the owner can manage team members.",
+  "team.roleOwner": "Owner",
+  "team.roleAdmin": "Admin",
+  "team.roleRiskViewer": "Risk viewer",
+  "team.roleRiskAnalyst": "Risk analyst",
+  "team.roleRiskOperator": "Risk operator",
+  "team.roleRiskPolicy": "Risk policy admin",
 
   // Settings
   "settings.title": "Settings",
