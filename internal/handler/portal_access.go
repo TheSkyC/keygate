@@ -28,6 +28,12 @@ import (
 // never the owner's key. lic.Product, lic.Seats and lic.Activations
 // must be loaded.
 func PortalLicenseView(ctx context.Context, st *store.Store, lic *model.License, email string) (key string, ok bool, err error) {
+	// The guards already refuse an empty session email. Keep this view
+	// safe on its own too: otherwise two empty addresses would compare
+	// equal and let an email-less license look owned by nobody in particular.
+	if strings.TrimSpace(email) == "" {
+		return "", false, nil
+	}
 	if strings.EqualFold(lic.Email, email) {
 		key = st.DecryptLicenseKey(lic)
 		trimForOwner(lic)

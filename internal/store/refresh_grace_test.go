@@ -216,3 +216,25 @@ func TestListLicensesByEmail_IgnoresCase(t *testing.T) {
 		t.Fatalf("license address changed to %q; it must stay as typed", stored)
 	}
 }
+
+// An empty session address is not an owner. It must never turn the
+// empty email column into a match for every email-less license.
+func TestListLicensesByEmail_EmptyAddressMatchesNothing(t *testing.T) {
+	s := setupTestDB(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	lic := createTestLicense(t, s, ctx)
+	if _, err := s.DB.NewRaw("UPDATE licenses SET email = '' WHERE id = ?", lic.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"", "   ", "\t\n"} {
+		got, err := s.ListLicensesByEmail(ctx, email)
+		if err != nil {
+			t.Fatalf("ListLicensesByEmail(%q): %v", email, err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("ListLicensesByEmail(%q) returned %d licenses, want none", email, len(got))
+		}
+	}
+}

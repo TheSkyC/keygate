@@ -1485,6 +1485,11 @@ func (s *Store) ListLicensesByEmail(ctx context.Context, email string) ([]*model
 	// case-insensitively: a licence keeps the address as it was typed,
 	// and the portal session carries the lower-cased sign-in address.
 	e := normalizeEmail(email)
+	if e == "" {
+		// An empty session address owns nothing. Without this guard,
+		// lower(email) = '' would return every email-less license.
+		return nil, nil
+	}
 	err := s.DB.NewSelect().Model(&out).
 		Relation("Plan").Relation("Plan.Entitlements").
 		Relation("Product").Relation("Activations").Relation("Seats").

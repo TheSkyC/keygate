@@ -398,3 +398,23 @@ func TestPortalLicenseView_PausedMember(t *testing.T) {
 		t.Fatal("the owner's list does not mark alice paused")
 	}
 }
+
+// An empty viewer address must not match an email-less license as its
+// owner. The HTTP guards reject that session first; the view keeps the
+// same rule for callers that reach it directly.
+func TestPortalLicenseView_RejectsEmptyViewerEmail(t *testing.T) {
+	f := newAPIFixture(t)
+	if _, err := f.s.DB.NewRaw("UPDATE licenses SET email = '' WHERE id = ?", f.licA.ID).Exec(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	lic, err := f.s.FindLicenseByKey(f.ctx, f.licA.LicenseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"", "   ", "\t\n"} {
+		key, ok, err := PortalLicenseView(f.ctx, f.s, lic, email)
+		if err != nil || ok || key != "" {
+			t.Fatalf("PortalLicenseView(%q) = %q, %v, %v; want no owner access", email, key, ok, err)
+		}
+	}
+}
