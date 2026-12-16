@@ -872,6 +872,8 @@ type RiskPruneResult struct {
 	MetricBuckets int64
 	ClosedCases   int64
 	Expired       int64
+	Escalations   int64
+	Transitions   int64
 }
 
 // PruneRiskCenter applies the configured retention windows. Open events
@@ -918,5 +920,17 @@ func (s *Store) PruneRiskCenter(ctx context.Context, eventRetention, decisionRet
 		return out, err
 	}
 	out.ClosedCases, _ = res.RowsAffected()
+	res, err = s.DB.NewDelete().Model((*model.RiskEscalationState)(nil)).
+		Where("reset_at <= ?", now).Exec(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Escalations, _ = res.RowsAffected()
+	res, err = s.DB.NewDelete().Model((*model.RiskEscalationTransition)(nil)).
+		Where("created_at < ?", now.Add(-eventRetention)).Exec(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Transitions, _ = res.RowsAffected()
 	return out, nil
 }

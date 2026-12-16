@@ -67,23 +67,86 @@ type RiskIPLabel struct {
 type RiskRestriction struct {
 	bun.BaseModel `bun:"table:risk_restrictions"`
 
-	ID              string     `bun:",pk" json:"id"`
-	SubjectType     string     `bun:",notnull" json:"subject_type"`
-	SubjectID       string     `bun:",notnull" json:"subject_id"`
-	Action          string     `bun:",notnull" json:"action"`
-	Reason          string     `bun:",notnull" json:"reason"`
-	Source          string     `bun:",notnull,default:'manual'" json:"source"`
-	PolicyID        string     `bun:",notnull,default:''" json:"policy_id,omitempty"`
-	PolicyVersionID string     `bun:",notnull,default:''" json:"policy_version_id,omitempty"`
-	StartsAt        time.Time  `bun:",notnull,default:now()" json:"starts_at"`
-	ExpiresAt       time.Time  `bun:",notnull" json:"expires_at"`
-	Status          string     `bun:",notnull,default:'active'" json:"status"`
-	CreatedBy       string     `bun:",notnull,default:''" json:"created_by,omitempty"`
-	RevokedBy       string     `bun:",notnull,default:''" json:"revoked_by,omitempty"`
-	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
-	RevokedReason   string     `bun:",notnull,default:''" json:"revoked_reason,omitempty"`
-	CreatedAt       time.Time  `bun:",nullzero,default:now()" json:"created_at"`
-	UpdatedAt       time.Time  `bun:",nullzero,default:now()" json:"updated_at"`
+	ID                string     `bun:",pk" json:"id"`
+	SubjectType       string     `bun:",notnull" json:"subject_type"`
+	SubjectID         string     `bun:",notnull" json:"subject_id"`
+	Action            string     `bun:",notnull" json:"action"`
+	Reason            string     `bun:",notnull" json:"reason"`
+	Source            string     `bun:",notnull,default:'manual'" json:"source"`
+	GuardrailOverride bool       `bun:",notnull,default:false" json:"guardrail_override,omitempty"`
+	PolicyID          string     `bun:",notnull,default:''" json:"policy_id,omitempty"`
+	PolicyVersionID   string     `bun:",notnull,default:''" json:"policy_version_id,omitempty"`
+	StartsAt          time.Time  `bun:",notnull,default:now()" json:"starts_at"`
+	ExpiresAt         time.Time  `bun:",notnull" json:"expires_at"`
+	Status            string     `bun:",notnull,default:'active'" json:"status"`
+	CreatedBy         string     `bun:",notnull,default:''" json:"created_by,omitempty"`
+	RevokedBy         string     `bun:",notnull,default:''" json:"revoked_by,omitempty"`
+	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason     string     `bun:",notnull,default:''" json:"revoked_reason,omitempty"`
+	CreatedAt         time.Time  `bun:",nullzero,default:now()" json:"created_at"`
+	UpdatedAt         time.Time  `bun:",nullzero,default:now()" json:"updated_at"`
+}
+
+// RiskGuardrail controls safe preconditions for risk restrictions. It is
+// scoped like a risk policy and is additive to, never a replacement for,
+// license lifecycle state or hard IP/seat constraints.
+type RiskGuardrail struct {
+	bun.BaseModel `bun:"table:risk_guardrails"`
+
+	ScopeType                   string    `bun:",pk" json:"scope_type"`
+	ScopeID                     string    `bun:",pk,default:''" json:"scope_id"`
+	ProtectInactive             bool      `bun:",notnull,default:true" json:"protect_inactive"`
+	NewLicenseProtectionMinutes int       `bun:",notnull,default:0" json:"new_license_protection_minutes"`
+	MaxAutoDurationMinutes      int       `bun:",notnull,default:10080" json:"max_auto_duration_minutes"`
+	AllowManualOverride         bool      `bun:",notnull,default:true" json:"allow_manual_override"`
+	UpdatedBy                   string    `bun:",notnull,default:''" json:"updated_by,omitempty"`
+	CreatedAt                   time.Time `bun:",nullzero,default:now()" json:"created_at"`
+	UpdatedAt                   time.Time `bun:",nullzero,default:now()" json:"updated_at"`
+}
+
+// RiskEscalationState is reconstructible runtime state for a progressive
+// response ladder. It never replaces license lifecycle state.
+type RiskEscalationState struct {
+	bun.BaseModel `bun:"table:risk_escalation_states"`
+
+	SubjectType         string     `bun:",pk" json:"subject_type"`
+	SubjectID           string     `bun:",pk" json:"subject_id"`
+	RuleKey             string     `bun:",pk" json:"rule_key"`
+	Operation           string     `bun:",pk" json:"operation"`
+	PolicyID            string     `bun:",notnull,default:''" json:"policy_id,omitempty"`
+	PolicyVersionID     string     `bun:",notnull,default:''" json:"policy_version_id,omitempty"`
+	Tier                int        `bun:",notnull,default:1" json:"tier"`
+	ViolationCount      int64      `bun:",notnull,default:1" json:"violation_count"`
+	WindowStartedAt     time.Time  `bun:",notnull" json:"window_started_at"`
+	LastTriggeredAt     time.Time  `bun:",notnull" json:"last_triggered_at"`
+	ResetAt             time.Time  `bun:",notnull" json:"reset_at"`
+	LastDecision        string     `bun:",notnull,default:'observe'" json:"last_decision"`
+	LastAction          string     `bun:",notnull,default:'observe'" json:"last_action"`
+	ActiveRestrictionID string     `bun:",notnull,default:''" json:"active_restriction_id,omitempty"`
+	ActiveUntil         *time.Time `json:"active_until,omitempty"`
+	UpdatedAt           time.Time  `bun:",nullzero,default:now()" json:"updated_at"`
+}
+
+// RiskEscalationTransition is one auditable tier/decision transition.
+// It is retained for reporting and never drives enforcement.
+type RiskEscalationTransition struct {
+	bun.BaseModel `bun:"table:risk_escalation_transitions"`
+
+	ID               string    `bun:",pk" json:"id"`
+	SubjectType      string    `bun:",notnull" json:"subject_type"`
+	SubjectID        string    `bun:",notnull" json:"subject_id"`
+	RuleKey          string    `bun:",notnull" json:"rule_key"`
+	Operation        string    `bun:",notnull,default:''" json:"operation"`
+	FromTier         int       `bun:",notnull" json:"from_tier"`
+	ToTier           int       `bun:",notnull" json:"to_tier"`
+	ViolationCount   int64     `bun:",notnull" json:"violation_count"`
+	Decision         string    `bun:",notnull" json:"decision"`
+	Action           string    `bun:",notnull,default:''" json:"action"`
+	GuardrailApplied bool      `bun:",notnull,default:false" json:"guardrail_applied"`
+	PolicyID         string    `bun:",notnull,default:''" json:"policy_id,omitempty"`
+	PolicyVersionID  string    `bun:",notnull,default:''" json:"policy_version_id,omitempty"`
+	Reason           string    `bun:",notnull,default:''" json:"reason,omitempty"`
+	CreatedAt        time.Time `bun:",nullzero,default:now()" json:"created_at"`
 }
 
 // RiskSignal is one normalized observation used for windows and scoring.

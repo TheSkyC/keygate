@@ -37,13 +37,14 @@ const (
 var riskEmailPattern = regexp.MustCompile(`(?i)[a-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+`)
 
 type riskRestrictionRequest struct {
-	SubjectType     string     `json:"subject_type"`
-	SubjectID       string     `json:"subject_id"`
-	ProductID       string     `json:"product_id"`
-	Action          string     `json:"action"`
-	Reason          string     `json:"reason"`
-	ExpiresAt       *time.Time `json:"expires_at"`
-	DurationSeconds int64      `json:"duration_seconds"`
+	SubjectType       string     `json:"subject_type"`
+	SubjectID         string     `json:"subject_id"`
+	ProductID         string     `json:"product_id"`
+	Action            string     `json:"action"`
+	Reason            string     `json:"reason"`
+	ExpiresAt         *time.Time `json:"expires_at"`
+	DurationSeconds   int64      `json:"duration_seconds"`
+	OverrideGuardrail bool       `json:"override_guardrail"`
 }
 
 func (h *AdminRiskHandler) apiKeyBoundProduct(c *gin.Context) string {
@@ -215,9 +216,29 @@ func (h *AdminRiskHandler) createRestriction(c *gin.Context, req riskRestriction
 		response.BadRequest(c, "expires_at or duration_seconds is required (between 1 minute and 90 days)")
 		return
 	}
+	guardrailOverride := false
+	if h.Risk != nil {
+		guardrail, err := h.Risk.CheckManualRestriction(c.Request.Context(), subjectType, subjectID, req.OverrideGuardrail)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				response.Err(c, http.StatusNotFound, "LICENSE_NOT_FOUND", "license not found")
+			} else {
+				response.Internal(c, err)
+			}
+			return
+		}
+		if !guardrail.Allowed {
+			response.ErrWithDetails(c, http.StatusConflict, "RISK_GUARDRAIL_BLOCKED",
+				"risk restriction guardrail requires an explicit manual override",
+				map[string]any{"reason": guardrail.Reason, "override_allowed": guardrail.Guardrail.AllowManualOverride})
+			return
+		}
+		guardrailOverride = guardrail.OverrideUsed
+	}
 	restriction := &model.RiskRestriction{
 		SubjectType: subjectType, SubjectID: subjectID, Action: req.Action,
-		Reason: reason, Source: "manual", ExpiresAt: expiresAt, CreatedBy: adminID(c),
+		Reason: reason, Source: "manual", GuardrailOverride: guardrailOverride,
+		ExpiresAt: expiresAt, CreatedBy: adminID(c),
 	}
 	if err := h.Store.CreateRiskRestriction(c.Request.Context(), restriction); err != nil {
 		if errors.Is(err, store.ErrRiskRestrictionExists) {
@@ -231,6 +252,7 @@ func (h *AdminRiskHandler) createRestriction(c *gin.Context, req riskRestriction
 		"subject_type": restriction.SubjectType, "subject_id": restriction.SubjectID,
 		"action": restriction.Action, "reason": restriction.Reason,
 		"expires_at": restriction.ExpiresAt, "source": restriction.Source,
+		"guardrail_override": restriction.GuardrailOverride,
 	})
 	h.dispatchRiskEvent(c, model.EventRiskRestrictionApplied, productID, map[string]any{
 		"restriction_id": restriction.ID, "subject_type": restriction.SubjectType,

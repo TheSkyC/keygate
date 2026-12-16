@@ -18,6 +18,7 @@ const (
 	MaxConditionNodes   = 64
 	MaxConditionDepth   = 3
 	MaxListValues       = 50
+	MaxEscalationTiers  = 8
 	maxStringValueRunes = 120
 )
 
@@ -159,6 +160,11 @@ func NormalizeAndValidateRules(in []Rule) ([]Rule, error) {
 			return nil, fmt.Errorf("rules[%d]: %w", i, err)
 		}
 		r.Cooldown = cooldown
+		esc, err := normalizeEscalation(r.Cooldown, r.Escalation)
+		if err != nil {
+			return nil, fmt.Errorf("rules[%d].escalation: %w", i, err)
+		}
+		r.Escalation = esc
 
 		allowed := AllowedFields(def)
 		nodes := 0
@@ -166,6 +172,63 @@ func NormalizeAndValidateRules(in []Rule) ([]Rule, error) {
 			return nil, fmt.Errorf("rules[%d].conditions: %w", i, err)
 		}
 		out = append(out, r)
+	}
+	return out, nil
+}
+
+func normalizeEscalation(cooldown string, in *Escalation) (*Escalation, error) {
+	if in == nil || !in.Enabled {
+		return nil, nil
+	}
+	if len(in.Tiers) == 0 {
+		return nil, errors.New("enabled escalation requires at least one tier")
+	}
+	if len(in.Tiers) > MaxEscalationTiers {
+		return nil, fmt.Errorf("at most %d tiers are allowed", MaxEscalationTiers)
+	}
+	reset, err := normalizeDuration(in.ResetAfter, 24*time.Hour, "reset_after")
+	if err != nil {
+		return nil, err
+	}
+	out := &Escalation{Enabled: true, ResetAfter: reset, Tiers: make([]EscalationTier, 0, len(in.Tiers))}
+	lastAt := 0
+	for i, raw := range in.Tiers {
+		at := raw.At
+		if at < 1 || at > 1_000_000 {
+			return nil, fmt.Errorf("tiers[%d].at must be between 1 and 1000000", i)
+		}
+		if i == 0 && at != 1 {
+			return nil, errors.New("the first tier must trigger at 1")
+		}
+		if at <= lastAt {
+			return nil, errors.New("tier thresholds must be strictly increasing")
+		}
+		lastAt = at
+		if len(raw.Actions) == 0 {
+			return nil, fmt.Errorf("tiers[%d].actions is required", i)
+		}
+		actions := make([]string, 0, len(raw.Actions))
+		seen := map[string]bool{}
+		for _, action := range raw.Actions {
+			action = strings.TrimSpace(action)
+			if !IsValidAction(action) {
+				return nil, fmt.Errorf("tiers[%d] action %q is not allowed", i, action)
+			}
+			if seen[action] {
+				continue
+			}
+			seen[action] = true
+			actions = append(actions, action)
+		}
+		duration := raw.Duration
+		if strings.TrimSpace(duration) == "" {
+			duration = cooldown
+		}
+		duration, err = normalizeDuration(duration, 30*time.Minute, "duration")
+		if err != nil {
+			return nil, fmt.Errorf("tiers[%d]: %w", i, err)
+		}
+		out.Tiers = append(out.Tiers, EscalationTier{At: at, Actions: actions, Duration: duration})
 	}
 	return out, nil
 }

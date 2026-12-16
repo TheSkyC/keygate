@@ -1322,6 +1322,8 @@ func main() {
 		riskRead.GET("/risk/export", adminRiskH.ExportRiskEvents)
 		riskRead.GET("/licenses/:id/risk", adminRiskH.GetLicenseRisk)
 		riskRead.GET("/licenses/:id/risk/timeline", adminRiskH.GetLicenseRiskTimeline)
+		riskRead.GET("/risk/guardrails", adminRiskH.ListGuardrails)
+		riskRead.GET("/risk/escalations", adminRiskH.ListEscalations)
 		riskCatalog.GET("/risk/catalog", adminRiskH.RuleCatalog)
 
 		riskWrite.POST("/risk/events/:id/ack", riskIdem, adminRiskH.AckEvent)
@@ -1336,6 +1338,7 @@ func main() {
 		riskWrite.POST("/licenses/:id/risk/recheck", riskIdem, adminRiskH.RecheckLicenseRisk)
 		riskWrite.POST("/licenses/:id/risk/restrictions", riskIdem, adminRiskH.CreateLicenseRestriction)
 		riskWrite.DELETE("/licenses/:id/risk/restrictions/:restriction_id", adminRiskH.RevokeLicenseRestriction)
+		riskWrite.POST("/risk/escalations/reset", riskIdem, adminRiskH.ResetEscalation)
 
 		riskPolicyRead.GET("/risk/policies", adminRiskH.ListPolicies)
 		riskPolicyRead.GET("/risk/policies/:id", adminRiskH.GetPolicy)
@@ -1347,6 +1350,8 @@ func main() {
 		riskPolicy.POST("/risk/network-labels", riskIdem, adminRiskH.CreateNetworkLabel)
 		riskPolicy.PATCH("/risk/network-labels/:id", adminRiskH.UpdateNetworkLabel)
 		riskPolicy.DELETE("/risk/network-labels/:id", adminRiskH.DeleteNetworkLabel)
+		riskPolicy.PUT("/risk/guardrails", adminRiskH.UpsertGuardrail)
+		riskPolicy.DELETE("/risk/guardrails", adminRiskH.DeleteGuardrail)
 
 		riskSignal.POST("/risk/signals", riskIdem, adminRiskH.CreateSignal)
 

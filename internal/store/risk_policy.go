@@ -422,6 +422,10 @@ func (s *Store) CreateRiskRestriction(ctx context.Context, r *model.RiskRestrict
 			WHERE status = 'active' AND expires_at <= now()`).Exec(ctx); err != nil {
 			return err
 		}
+		if _, err := tx.NewRaw(`SELECT pg_advisory_xact_lock(hashtext(?))`,
+			r.SubjectType+"|"+r.SubjectID+"|"+r.Action).Exec(ctx); err != nil {
+			return err
+		}
 		var existing int
 		if err := tx.NewRaw(`SELECT count(*) FROM risk_restrictions
 			WHERE subject_type = ? AND subject_id = ? AND action = ? AND status = 'active'
@@ -435,6 +439,61 @@ func (s *Store) CreateRiskRestriction(ctx context.Context, r *model.RiskRestrict
 		_, err := tx.NewInsert().Model(r).Exec(ctx)
 		return err
 	})
+}
+
+// EnsureRiskRestriction returns the active restriction for a subject and
+// action when one exists, otherwise inserts r. The advisory lock makes
+// concurrent rule evaluations converge on one durable hold.
+func (s *Store) EnsureRiskRestriction(ctx context.Context, r *model.RiskRestriction) (*model.RiskRestriction, bool, error) {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	if r.Source == "" {
+		r.Source = "rule"
+	}
+	if r.Status == "" {
+		r.Status = "active"
+	}
+	now := time.Now().UTC()
+	if r.StartsAt.IsZero() {
+		r.StartsAt = now
+	}
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = now
+	}
+	r.UpdatedAt = now
+	var existing model.RiskRestriction
+	created := false
+	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewRaw(`UPDATE risk_restrictions SET status = 'expired', updated_at = now()
+			WHERE status = 'active' AND expires_at <= now()`).Exec(ctx); err != nil {
+			return err
+		}
+		if _, err := tx.NewRaw(`SELECT pg_advisory_xact_lock(hashtext(?))`,
+			r.SubjectType+"|"+r.SubjectID+"|"+r.Action).Exec(ctx); err != nil {
+			return err
+		}
+		err := tx.NewSelect().Model(&existing).
+			Where("subject_type = ? AND subject_id = ? AND action = ? AND status = 'active' AND starts_at <= now() AND expires_at > now()",
+				r.SubjectType, r.SubjectID, r.Action).
+			OrderExpr("expires_at DESC, id ASC").Limit(1).Scan(ctx)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.NewInsert().Model(r).Exec(ctx); err != nil {
+			return err
+		}
+		existing = *r
+		created = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return &existing, created, nil
 }
 
 func (s *Store) FindRiskRestriction(ctx context.Context, id string) (*model.RiskRestriction, error) {

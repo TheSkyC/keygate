@@ -866,6 +866,7 @@ type RiskOverview struct {
 	TopIPs             []*model.RiskIPProfile `json:"top_ips"`
 	TopRules           []RiskTopRule          `json:"top_rules"`
 	RecentEvents       []*model.RiskEvent     `json:"recent_events"`
+	EscalationSummary  RiskEscalationSummary  `json:"escalation_summary"`
 }
 
 func (s *Store) RiskOverview(ctx context.Context, productID string) (*RiskOverview, error) {
@@ -971,6 +972,11 @@ func (s *Store) RiskOverview(ctx context.Context, productID string) (*RiskOvervi
 		GROUP BY rule_key ORDER BY count DESC, rule_key ASC LIMIT 10`, eventArgs...).Scan(ctx, &out.TopRules); err != nil {
 		return nil, err
 	}
+	summary, err := s.RiskEscalationSummary(ctx, productID)
+	if err != nil {
+		return nil, err
+	}
+	out.EscalationSummary = *summary
 	events, _, err := s.ListRiskEvents(ctx, RiskEventFilter{ProductID: productID, Limit: 10})
 	if err != nil {
 		return nil, err

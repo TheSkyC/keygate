@@ -72,15 +72,22 @@ func EvaluateRules(effective []EffectiveRule, windows MetricsByWindow, operation
 }
 
 func dispositionFor(er EffectiveRule, operation string) (string, []string) {
-	switch er.Mode {
+	return ResolveActions(er.Mode, er.Rule.Actions, operation)
+}
+
+// ResolveActions maps an action list through a policy mode. Observe and
+// alert policies never escalate into enforcement; enforce policies apply
+// only actions that govern the current operation.
+func ResolveActions(mode string, actions []string, operation string) (string, []string) {
+	switch mode {
 	case ModeObserve:
 		return DecisionObserve, []string{ActionObserve}
 	case ModeAlert:
 		return DecisionNotify, []string{ActionNotify}
 	case ModeEnforce:
-		applied := make([]string, 0, len(er.Rule.Actions))
+		applied := make([]string, 0, len(actions))
 		decision := DecisionObserve
-		for _, action := range er.Rule.Actions {
+		for _, action := range actions {
 			if action == ActionCreateEvent || action == ActionObserve {
 				continue
 			}
@@ -114,6 +121,36 @@ func dispositionFor(er EffectiveRule, operation string) (string, []string) {
 		return decision, applied
 	default:
 		return DecisionObserve, []string{}
+	}
+}
+
+// ActiveEscalationTier selects the strongest threshold reached by count.
+// The tier number is one-based and kept even when a cumulative counter
+// has exceeded the final threshold.
+func ActiveEscalationTier(e *Escalation, count int64) (EscalationTier, int, bool) {
+	if e == nil || !e.Enabled || count < 1 {
+		return EscalationTier{}, 0, false
+	}
+	var selected EscalationTier
+	tier := 0
+	for i, candidate := range e.Tiers {
+		if int64(candidate.At) > count {
+			break
+		}
+		selected, tier = candidate, i+1
+	}
+	return selected, tier, tier > 0
+}
+
+// IsRestrictionAction reports whether an action is durable enough to be
+// represented as a time-bounded risk restriction.
+func IsRestrictionAction(action string) bool {
+	switch action {
+	case ActionThrottle, ActionRequireReview, ActionBlockActivation,
+		ActionBlockSeatClaim, ActionBlockVerify, ActionBlockDownload:
+		return true
+	default:
+		return false
 	}
 }
 

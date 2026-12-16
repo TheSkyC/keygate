@@ -108,6 +108,23 @@ func TestRiskEnforceBlocksActivationAndHandlesRestrictionLifecycle(t *testing.T)
 	})
 	requireAppCode(t, err, 403, "LICENSE_RESTRICTED")
 
+	// Enforcement persists a bounded automatic restriction. Revoke it
+	// before checking policy disablement so the assertion is about the
+	// policy cache, not the durable hold.
+	var auto model.RiskRestriction
+	if err := s.DB.NewSelect().Model(&auto).
+		Where("subject_type = ? AND subject_id = ? AND source = 'rule' AND status = 'active'",
+			risk.SubjectLicense, lic.ID).
+		OrderExpr("created_at DESC").Limit(1).Scan(ctx); err != nil {
+		t.Fatalf("load automatic restriction: %v", err)
+	}
+	if auto.Action != risk.ActionBlockActivation || !auto.ExpiresAt.After(time.Now().UTC()) {
+		t.Fatalf("automatic restriction = %+v", auto)
+	}
+	if _, err := s.RevokeRiskRestriction(ctx, auto.ID, "test", "clear automatic hold"); err != nil {
+		t.Fatalf("revoke automatic restriction: %v", err)
+	}
+
 	// Remove the rule, then activate normally and exercise a manual
 	// block_verify restriction plus revocation.
 	if err := s.DisableRiskPolicy(ctx, findPolicyID(t, s, lic.ID)); err != nil {

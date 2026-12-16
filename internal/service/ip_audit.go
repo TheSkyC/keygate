@@ -113,7 +113,8 @@ func enforcePublicAccess(ctx context.Context, st *store.Store, logger *slog.Logg
 	}
 	return riskSvc.Enforce(ctx, RiskCheckRequest{
 		LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
-		LicenseCreated: lic.CreatedAt, Operation: operation,
+		LicenseCreated: lic.CreatedAt, LicenseStatus: lic.Status,
+		LicenseValidUntil: lic.ValidUntil, Operation: operation,
 		IPAddress: in.IPAddress, DeviceRef: in.DeviceRef,
 		DeviceSeatMode: lic.UsesDeviceSeats(),
 	})

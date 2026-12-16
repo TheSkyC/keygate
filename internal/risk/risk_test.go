@@ -144,3 +144,74 @@ func TestTrustedEgressExemptionAndScoreBands(t *testing.T) {
 		t.Fatal("score bands changed unexpectedly")
 	}
 }
+
+func TestValidateEscalationRequiresOrderedThresholdsAndBoundedDurations(t *testing.T) {
+	base := Rule{
+		RuleKey:    "license.verify_fail_burst",
+		Conditions: Condition{Field: "failed_verifications", Op: "gte", Value: 5},
+		Actions:    []string{ActionNotify},
+		Escalation: &Escalation{Enabled: true, Tiers: []EscalationTier{
+			{At: 1, Actions: []string{ActionNotify}, Duration: "15m"},
+			{At: 3, Actions: []string{ActionThrottle}, Duration: "1h"},
+		}},
+	}
+	rules, err := NormalizeAndValidateRules([]Rule{base})
+	if err != nil {
+		t.Fatalf("valid escalation rejected: %v", err)
+	}
+	esc := rules[0].Escalation
+	if esc == nil || !esc.Enabled || esc.ResetAfter != "24h0m0s" || len(esc.Tiers) != 2 {
+		t.Fatalf("normalized escalation = %+v", esc)
+	}
+	if esc.Tiers[0].Duration != "15m0s" || esc.Tiers[1].Duration != "1h0m0s" {
+		t.Fatalf("tier durations = %+v", esc.Tiers)
+	}
+
+	cases := []struct {
+		name string
+		esc  *Escalation
+	}{
+		{"first tier not one", &Escalation{Enabled: true, Tiers: []EscalationTier{{At: 2, Actions: []string{ActionNotify}}}}},
+		{"not increasing", &Escalation{Enabled: true, Tiers: []EscalationTier{
+			{At: 1, Actions: []string{ActionNotify}}, {At: 1, Actions: []string{ActionThrottle}},
+		}}},
+		{"invalid action", &Escalation{Enabled: true, Tiers: []EscalationTier{{At: 1, Actions: []string{"ban_forever"}}}}},
+		{"short duration", &Escalation{Enabled: true, Tiers: []EscalationTier{{At: 1, Actions: []string{ActionNotify}, Duration: "30s"}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := base
+			rule.Escalation = tc.esc
+			if _, err := NormalizeAndValidateRules([]Rule{rule}); err == nil {
+				t.Fatal("invalid escalation was accepted")
+			}
+		})
+	}
+}
+
+func TestEscalationRespectsModeAndSelectsHighestReachedTier(t *testing.T) {
+	esc := &Escalation{Enabled: true, ResetAfter: "24h0m0s", Tiers: []EscalationTier{
+		{At: 1, Actions: []string{ActionNotify}, Duration: "15m0s"},
+		{At: 3, Actions: []string{ActionBlockVerify}, Duration: "1h0m0s"},
+	}}
+	_, tier, ok := ActiveEscalationTier(esc, 2)
+	if !ok || tier != 1 {
+		t.Fatalf("count 2 tier = %d ok=%v, want tier 1", tier, ok)
+	}
+	selected, tier, ok := ActiveEscalationTier(esc, 7)
+	if !ok || tier != 2 || selected.Actions[0] != ActionBlockVerify {
+		t.Fatalf("count 7 selected = %+v tier=%d ok=%v", selected, tier, ok)
+	}
+	if decision, actions := ResolveActions(ModeObserve, selected.Actions, OperationVerify); decision != DecisionObserve || len(actions) != 1 || actions[0] != ActionObserve {
+		t.Fatalf("observe mode escalated into enforcement: %s %v", decision, actions)
+	}
+	if decision, actions := ResolveActions(ModeAlert, selected.Actions, OperationVerify); decision != DecisionNotify || len(actions) != 1 || actions[0] != ActionNotify {
+		t.Fatalf("alert mode escalated into enforcement: %s %v", decision, actions)
+	}
+	if decision, actions := ResolveActions(ModeEnforce, selected.Actions, OperationVerify); decision != DecisionBlock || len(actions) != 1 || actions[0] != ActionBlockVerify {
+		t.Fatalf("enforce mode verify = %s %v, want block", decision, actions)
+	}
+	if decision, actions := ResolveActions(ModeEnforce, selected.Actions, OperationActivate); decision != DecisionObserve || len(actions) != 0 {
+		t.Fatalf("verify block leaked into activation: %s %v", decision, actions)
+	}
+}

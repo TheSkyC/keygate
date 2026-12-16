@@ -152,7 +152,8 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 			if err == nil && !exists {
 				if err := s.risk.Enforce(ctx, RiskCheckRequest{
 					LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
-					LicenseCreated: lic.CreatedAt, Operation: risk.OperationSeatClaim,
+					LicenseCreated: lic.CreatedAt, LicenseStatus: lic.Status,
+					LicenseValidUntil: lic.ValidUntil, Operation: risk.OperationSeatClaim,
 					IPAddress: normalizeRequestIP(in.IPAddress),
 					DeviceRef: model.DeviceSeatReference(in.Identifier), DeviceSeatMode: true,
 				}); err != nil {

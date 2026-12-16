@@ -39,9 +39,10 @@ type RiskServiceConfig struct {
 }
 
 type RiskCache struct {
-	bindings []risk.PolicyBinding
-	labels   []*model.RiskIPLabel
-	loadedAt time.Time
+	bindings   []risk.PolicyBinding
+	labels     []*model.RiskIPLabel
+	guardrails []*model.RiskGuardrail
+	loadedAt   time.Time
 }
 
 type RiskService struct {
@@ -185,6 +186,9 @@ func (s *RiskService) maintenanceLoop(ctx context.Context) {
 			if _, err := s.store.ExpireRiskRestrictions(ctx); err != nil {
 				s.logger.Warn("risk restriction expiry failed", "error", err)
 			}
+			if _, err := s.store.DeleteExpiredRiskEscalations(ctx); err != nil {
+				s.logger.Warn("risk escalation expiry failed", "error", err)
+			}
 		case <-pruneTicker.C:
 			if _, err := s.store.PruneRiskCenter(ctx, s.eventRetention, s.decisionRetention); err != nil {
 				s.logger.Warn("risk center retention cleanup failed", "error", err)
@@ -227,8 +231,12 @@ func (s *RiskService) RefreshCache(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	guardrails, err := s.store.ListRiskGuardrails(ctx, "")
+	if err != nil {
+		return err
+	}
 	s.cacheMu.Lock()
-	s.cache = RiskCache{bindings: valid, labels: labels, loadedAt: time.Now().UTC()}
+	s.cache = RiskCache{bindings: valid, labels: labels, guardrails: guardrails, loadedAt: time.Now().UTC()}
 	s.cacheMu.Unlock()
 	return nil
 }
@@ -316,14 +324,17 @@ func scopedLabels(labels []*model.RiskIPLabel, req RiskCheckRequest, ip string) 
 // RiskCheckRequest is the sanitized SDK request context used by the
 // risk center. It contains no License Key, token, email or peer IP.
 type RiskCheckRequest struct {
-	LicenseID      string
-	ProductID      string
-	PlanID         string
-	LicenseCreated time.Time
-	Operation      string
-	IPAddress      string
-	DeviceRef      string
-	DeviceSeatMode bool
+	LicenseID               string
+	ProductID               string
+	PlanID                  string
+	LicenseCreated          time.Time
+	LicenseFirstActivatedAt *time.Time
+	LicenseStatus           string
+	LicenseValidUntil       *time.Time
+	Operation               string
+	IPAddress               string
+	DeviceRef               string
+	DeviceSeatMode          bool
 }
 
 func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
@@ -417,7 +428,9 @@ func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
 			scoreBefore = st.RiskScore
 		}
 	}
-	recorded, err := s.recordEvaluation(ctx, req, result, effective, metrics, scoreBefore, time.Since(start))
+	guardrail := s.effectiveRiskGuardrail(req.ProductID, req.PlanID, req.LicenseID)
+	responseDetails := s.applyRiskResponseLadder(ctx, req, &result, guardrail, time.Now().UTC())
+	recorded, err := s.recordEvaluation(ctx, req, result, effective, metrics, scoreBefore, time.Since(start), responseDetails)
 	if err != nil {
 		riskEngineErrors.Inc()
 		s.logger.Warn("risk evaluation persistence failed; continuing with evaluated decision", "error", err)
@@ -456,11 +469,37 @@ func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
 	}
 }
 
-func (s *RiskService) recordEvaluation(ctx context.Context, req RiskCheckRequest, result risk.EvaluationResult, effective []risk.EffectiveRule, metrics risk.MetricsByWindow, scoreBefore int, elapsed time.Duration) ([]store.RecordedRiskEvent, error) {
+func (s *RiskService) recordEvaluation(ctx context.Context, req RiskCheckRequest, result risk.EvaluationResult, effective []risk.EffectiveRule, metrics risk.MetricsByWindow, scoreBefore int, elapsed time.Duration, responseDetails map[string]riskMatchResponse) ([]store.RecordedRiskEvent, error) {
 	hits := make([]store.RiskHitRecord, 0, len(result.Matches))
 	ruleKeys := make([]string, 0, len(result.Matches))
 	for _, m := range result.Matches {
 		ruleKeys = append(ruleKeys, m.Rule.Rule.RuleKey)
+		context := map[string]any{
+			"operation": req.Operation, "window": m.Rule.Rule.Window,
+			"actions": m.Actions, "metrics": metrics[m.Rule.Rule.Window],
+			"policy_name": m.Rule.PolicyName, "scope_type": m.Rule.ScopeType,
+			"scope_id": m.Rule.ScopeID,
+		}
+		if detail, ok := responseDetails[riskMatchResponseKey(m)]; ok {
+			if detail.RawDecision != "" && detail.RawDecision != m.Decision {
+				context["raw_decision"] = detail.RawDecision
+			}
+			if detail.EscalationTier > 0 {
+				context["escalation_tier"] = detail.EscalationTier
+				context["violation_count"] = detail.ViolationCount
+			}
+			if detail.ResetAt != nil {
+				context["escalation_reset_at"] = detail.ResetAt.UTC().Format(time.RFC3339)
+			}
+			if detail.GuardrailApplied {
+				context["guardrail_applied"] = true
+				context["guardrail_reason"] = detail.GuardrailReason
+			}
+			if detail.RestrictionID != "" {
+				context["restriction_id"] = detail.RestrictionID
+				context["restriction_created"] = detail.RestrictionCreated
+			}
+		}
 		hits = append(hits, store.RiskHitRecord{
 			RuleKey: m.Rule.Rule.RuleKey, Category: riskCategory(m.Rule.Rule.RuleKey),
 			Severity: m.Rule.Rule.Severity, Decision: m.Decision,
@@ -468,12 +507,7 @@ func (s *RiskService) recordEvaluation(ctx context.Context, req RiskCheckRequest
 			PolicyVersionID: m.Rule.PolicyVersionID,
 			InternalReason:  m.Rule.PolicyName + " (" + m.Rule.ScopeType + "): " + m.Rule.Rule.RuleKey,
 			ScoreDelta:      m.ScoreDelta,
-			Context: s.boundedContext(map[string]any{
-				"operation": req.Operation, "window": m.Rule.Rule.Window,
-				"actions": m.Actions, "metrics": metrics[m.Rule.Rule.Window],
-				"policy_name": m.Rule.PolicyName, "scope_type": m.Rule.ScopeType,
-				"scope_id": m.Rule.ScopeID,
-			}),
+			Context:         s.boundedContext(context),
 		})
 	}
 	scoreAfter := min(100, scoreBefore+result.ScoreDelta)
@@ -757,7 +791,7 @@ func (s *RiskService) AssessSignal(ctx context.Context, req RiskCheckRequest, on
 			scoreBefore = st.RiskScore
 		}
 	}
-	recorded, err := s.recordEvaluation(ctx, req, result, effective, metrics, scoreBefore, time.Since(start))
+	recorded, err := s.recordEvaluation(ctx, req, result, effective, metrics, scoreBefore, time.Since(start), nil)
 	if err != nil {
 		riskEngineErrors.Inc()
 		return err

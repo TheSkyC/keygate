@@ -82,17 +82,37 @@ const (
 // value means enabled; an explicit false is required to override an
 // inherited rule from a broader scope.
 type Rule struct {
-	RuleKey             string    `json:"rule_key"`
-	Enabled             *bool     `json:"enabled,omitempty"`
-	Subject             string    `json:"subject,omitempty"`
-	Window              string    `json:"window,omitempty"`
-	Conditions          Condition `json:"conditions"`
-	Severity            string    `json:"severity,omitempty"`
-	ScoreDelta          int       `json:"score_delta,omitempty"`
-	Actions             []string  `json:"actions,omitempty"`
-	DedupeWindow        string    `json:"dedupe_window,omitempty"`
-	Cooldown            string    `json:"cooldown,omitempty"`
-	TrustedEgressExempt bool      `json:"trusted_egress_exempt,omitempty"`
+	RuleKey             string      `json:"rule_key"`
+	Enabled             *bool       `json:"enabled,omitempty"`
+	Subject             string      `json:"subject,omitempty"`
+	Window              string      `json:"window,omitempty"`
+	Conditions          Condition   `json:"conditions"`
+	Severity            string      `json:"severity,omitempty"`
+	ScoreDelta          int         `json:"score_delta,omitempty"`
+	Actions             []string    `json:"actions,omitempty"`
+	DedupeWindow        string      `json:"dedupe_window,omitempty"`
+	Cooldown            string      `json:"cooldown,omitempty"`
+	TrustedEgressExempt bool        `json:"trusted_egress_exempt,omitempty"`
+	Escalation          *Escalation `json:"escalation,omitempty"`
+}
+
+// Escalation is an optional per-rule progressive response ladder.
+// Tiers are cumulative within ResetAfter and always capped by the
+// policy mode: observe policies still observe, alert policies still
+// alert, and only enforce policies may apply tier actions.
+type Escalation struct {
+	Enabled    bool             `json:"enabled"`
+	ResetAfter string           `json:"reset_after,omitempty"`
+	Tiers      []EscalationTier `json:"tiers,omitempty"`
+}
+
+// EscalationTier selects one response after At cumulative hits. Duration
+// bounds any automatic restriction created for the tier; empty means the
+// rule's normalized cooldown.
+type EscalationTier struct {
+	At       int      `json:"at"`
+	Actions  []string `json:"actions"`
+	Duration string   `json:"duration,omitempty"`
 }
 
 // IsEnabled treats an omitted enabled flag as true.
