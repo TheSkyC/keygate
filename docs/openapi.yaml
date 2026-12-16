@@ -65,15 +65,20 @@ info:
     | `admin` | every `/admin/*` route |
     | `licenses:write` | the license routes tagged **Admin Licenses** |
     | `releases:write` | the release routes tagged **Admin Releases** |
+    | `risk:read` | read-only IP / device risk center routes |
+    | `risk:write` | event triage, cases, manual restrictions and license risk actions |
+    | `risk:policy:write` | risk policies, simulation, policy versions and network labels |
+    | `risk:signal:write` | customer-backend custom risk signals |
 
     A key with no scope reaches nothing. Each admin operation lists the
-    scopes that reach it in `x-required-scopes`. A `licenses:write` or
-    `releases:write` key may be bound to one product. A bound key is held
-    to that product on every route it can reach: lists and the export
-    narrow to it, and naming another product's resource or `product_id`
-    answers `403 PRODUCT_SCOPE_MISMATCH`. An `admin` key cannot be bound
-    (it reaches every product's catalogue and keys anyway), so creating
-    one with a `product_id` is refused with 400.
+    scopes that reach it in `x-required-scopes`. Any non-`admin` scoped
+    key may be bound to one product. A bound key is held to that product
+    on every route it can reach: lists and the export narrow to it, and
+    naming another product's resource or `product_id` answers `403
+    PRODUCT_SCOPE_MISMATCH`. A product-bound key cannot create a global
+    IP restriction or a system-scope policy. An `admin` key cannot be
+    bound (it reaches every product's catalogue and keys anyway), so
+    creating one with a `product_id` is refused with 400.
 
     Admin authentication errors: an unknown `kg_live_` key answers `401
     INVALID_API_KEY`; no credential, or an invalid or expired session,
@@ -115,12 +120,89 @@ info:
     and retained for 90 days. IP policy and IP history are visible only
     through admin APIs, never through the customer portal.
 
+    ## IP / device risk center
+
+    The risk center is an administrator-only layer over the existing
+    license IP audit, CIDR allowlist, device-seat single-IP switch,
+    activation and usage history. Risk scores, rules, evidence, IP and
+    device profiles, and investigation notes never appear in the customer
+    portal or public SDK responses. Every risk route is admin-session or
+    explicitly scoped API-key access; a product-bound key is narrowed to
+    its product on every read and write.
+
+    Policies are immutable, versioned rule sets with `observe`, `alert`
+    or `enforce` mode. The default mode is `observe`: a matching rule
+    creates an explainable event but does not change the request.
+    `alert` notifies without blocking. `enforce` applies the rule's
+    allowlisted actions (`throttle`, `require_review`,
+    `block_activation`, `block_seat_claim`, `block_verify`,
+    `block_download`). Rule conditions are typed, bounded and evaluated
+    only against allowlisted fields; SQL, scripts, regular expressions and
+    arbitrary expressions are rejected. A policy version is immutable
+    and carries a checksum.
+
+    Safety and privacy boundaries:
+
+    - The dynamic risk engine fails open when its policy cache, rule
+      compilation, metric query or restriction lookup fails. Existing
+      hard policies keep their established fail-closed behavior: an
+      enabled CIDR allowlist with no usable client IP is still
+      `IP_UNAVAILABLE`, a non-matching IP is still `IP_NOT_ALLOWED`, and
+      the per-license device-seat single-IP check remains transactional
+      and exact.
+    - `POST /license/deactivate` and `POST /license/floating/checkin`
+      are exempt from dynamic restrictions so a customer can always
+      release a device or session. Admin, portal and public catalogue
+      routes are not subject to the dynamic risk center.
+    - Manual restrictions are time-bounded (1 minute to 90 days) and can
+      be revoked with an audited reason. The risk center never changes
+      `licenses.status`; it does not automatically suspend, revoke or
+      permanently ban a license.
+    - Raw IPs and device references are administrator-only. Device
+      profiles use the existing non-reversible device reference, never a
+      hardware serial or raw fingerprint. Webhooks, logs and exports do
+      not contain License Keys, signing tokens, passwords or full email
+      addresses; exports omit internal context and internal reason text.
+    - Webhook event payloads use an IP hash by default. The raw IP is
+      included only when the operator explicitly sets
+      `RISK_RAW_IP_IN_WEBHOOKS=true`; workflow events for triage, cases,
+      restrictions and policies always omit raw IP and free-form notes.
+
+    Custom risk signals are submitted by a trusted customer backend:
+
+    - `Idempotency-Key` is required. Signal keys must be `custom.*` and
+      match the same bounded identifier grammar as custom policy rules.
+    - `value` is an optional finite number in `[-1e9, 1e9]`; `severity`
+      is one of the normal risk severities. `observed_at` may be at most
+      5 minutes in the future and no older than 30 days.
+    - `context` defaults to at most 4096 bytes (`RISK_MAX_CONTEXT_BYTES`),
+      is bounded in depth and collection size, and rejects keys or values
+      that look like License Keys, tokens, passwords, secrets, API keys,
+      authorization data or email addresses.
+
+    Relevant error codes: `RISK_THROTTLED` (429 with `Retry-After` and
+    `details.retry_after`), `LICENSE_RESTRICTED` (403),
+    `LICENSE_UNDER_REVIEW` (403), `RISK_POLICY_NOT_FOUND` (404),
+    `RISK_EVENT_NOT_FOUND` (404), `RISK_EVENT_STATE` (409),
+    `RISK_CASE_NOT_FOUND` (404), `RISK_LABEL_NOT_FOUND` (404),
+    `RISK_LABEL_CONFLICT` (409), `RISK_RESTRICTION_NOT_FOUND` (404),
+    `RISK_RESTRICTION_INACTIVE` (409),
+    `RISK_RESTRICTION_CONFLICT` (409), `RISK_IP_NOT_FOUND` (404),
+    `INVALID_RISK_RULE` (400), `INVALID_RISK_SCOPE` (400),
+    `INVALID_RISK_SIGNAL` (400), `INVALID_IP` (400) and
+    `IDEMPOTENCY_KEY_REQUIRED` (400). A `risk:*` error never discloses
+    another product's records or the rule thresholds behind a public
+    decision.
+
     ## Idempotency
 
-    `POST /license/activate`, `POST /license/usage` and `POST
-    /license/floating/checkout` accept an optional `Idempotency-Key`
-    header (1 to 256 characters, no NUL, CR or LF). The middleware
-    answers before the handler runs:
+    `POST /license/activate`, `POST /license/usage`,
+    `POST /license/floating/checkout` and the idempotent risk-center POST
+    routes accept an `Idempotency-Key`. It is optional on the public SDK
+    routes and on most risk writes, and required on
+    `POST /admin/risk/signals` (`IDEMPOTENCY_KEY_REQUIRED` when absent).
+    The header format is 1 to 256 characters without NUL, CR or LF. The
+    middleware answers before the handler runs:
 
     - A retry with the same key and the same body within 24 hours
       replays the first response, with the header
@@ -144,7 +226,7 @@ info:
 
     Every response under `/api/v1` uses one envelope, apart from the
     raw-body routes listed in `docs/api-contract.md` (the feeds, the
-    license export, the PEM download and the Stripe webhook):
+    license and risk exports, the PEM download and the Stripe webhook):
 
     ```json
     // Success
@@ -281,6 +363,11 @@ tags:
     description: |
       Release management for CI/CD. Reachable with the `admin` or
       `releases:write` scope, or an admin session.
+  - name: Admin Risk
+    description: |
+      IP / device risk center: policies, events, cases, restrictions,
+      IP/device profiles and custom signals. Admin-only and product-scoped
+      for bound API keys.
   - name: Admin Webhooks
     description: |
       Webhook endpoints and their deliveries. Requires the `admin` scope
@@ -6928,6 +7015,1012 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /admin/risk/overview:
+    get:
+      tags: [Admin Risk]
+      summary: Risk center overview
+      description: Product-scoped counts, a seven-day trend, top risk licenses/IPs/rules and recent events. Admin-only.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+      responses:
+        "200":
+          description: Overview metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskOverview" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/catalog:
+    get:
+      tags: [Admin Risk]
+      summary: Risk rule catalog
+      description: The allowlisted rule keys, fields, windows, operators, severities, modes and actions accepted by policies.
+      x-required-scopes: [admin, "risk:read", "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      responses:
+        "200":
+          description: Rule vocabulary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCatalog" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/events:
+    get:
+      tags: [Admin Risk]
+      summary: List risk events
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: status, in: query, schema: { type: string, enum: [open, acknowledged, resolved, dismissed, all] } }
+        - { name: severity, in: query, schema: { type: string, enum: [info, low, medium, high, critical] } }
+        - { name: decision, in: query, schema: { type: string, enum: [observe, notify, throttle, require_review, block, restrict] } }
+        - { name: rule_key, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: license_id, in: query, schema: { type: string, format: uuid } }
+        - { name: ip, in: query, schema: { type: string } }
+        - { name: device_ref, in: query, schema: { type: string, maxLength: 256 } }
+        - name: from
+          in: query
+          description: "Inclusive RFC3339 timestamp; `last_seen_at >= from`."
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: "Exclusive RFC3339 timestamp; `last_seen_at < to`."
+          schema: { type: string, format: date-time }
+        - { name: sort, in: query, schema: { type: string, enum: [last_seen_at, first_seen_at, created_at, occurrences, score_delta, severity, status, rule_key] } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Deduplicated risk events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEventList" }
+        "400": { description: "`BAD_REQUEST`: invalid filter or sort", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/events/{id}:
+    get:
+      tags: [Admin Risk]
+      summary: Get a risk event
+      description: Returns the admin-only evidence and internal context for one event.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskEventID"
+      responses:
+        "200":
+          description: The event
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEvent" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_EVENT_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/events/{id}/ack:
+    post:
+      tags: [Admin Risk]
+      summary: Acknowledge a risk event
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskEventID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskEventTransitionInput" }
+      responses:
+        "200":
+          description: Updated event
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEvent" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_EVENT_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_EVENT_STATE`: the event cannot make this transition", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/events/{id}/resolve:
+    post:
+      tags: [Admin Risk]
+      summary: Resolve a risk event
+      description: A reason is required. The event is closed and its effect is excluded from the derived license score.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskEventID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskEventTransitionInput" }
+      responses:
+        "200":
+          description: Updated event
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEvent" }
+        "400": { description: "`BAD_REQUEST`: reason is required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_EVENT_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_EVENT_STATE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/events/{id}/dismiss:
+    post:
+      tags: [Admin Risk]
+      summary: Dismiss a risk event as a false positive
+      description: A reason is required. Dismissed events are excluded from the derived license score.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskEventID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskEventTransitionInput" }
+      responses:
+        "200":
+          description: Updated event
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskEvent" }
+        "400": { description: "`BAD_REQUEST`: reason is required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_EVENT_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_EVENT_STATE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/cases:
+    get:
+      tags: [Admin Risk]
+      summary: List risk cases
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: status, in: query, schema: { type: string, enum: [open, investigating, closed, all] } }
+        - { name: severity, in: query, schema: { type: string, enum: [info, low, medium, high, critical] } }
+        - { name: subject_type, in: query, schema: { type: string, enum: [license, ip, device] } }
+        - { name: subject_id, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [updated_at, opened_at, severity, status] } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Risk cases
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCaseList" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Admin Risk]
+      summary: Open an investigation case
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskCaseInput" }
+      responses:
+        "201":
+          description: Case created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCase" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND` or `RISK_EVENT_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/cases/{id}:
+    get:
+      tags: [Admin Risk]
+      summary: Get a risk case
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskCaseID"
+      responses:
+        "200":
+          description: Case with linked events and notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCaseDetail" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_CASE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    patch:
+      tags: [Admin Risk]
+      summary: Update a risk case
+      description: A resolution is required when moving a case to `closed`.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskCaseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskCaseUpdateInput" }
+      responses:
+        "200":
+          description: Updated case
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCase" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_CASE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/cases/{id}/notes:
+    post:
+      tags: [Admin Risk]
+      summary: Add a case note
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskCaseID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "201":
+          description: Note added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskCaseNote" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_CASE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/ips/{ip}:
+    get:
+      tags: [Admin Risk]
+      summary: Get an IP risk profile
+      description: Returns the IP profile, licenses, events, restrictions and signals visible in the requested product scope.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskIPAddress"
+        - $ref: "#/components/parameters/RiskProductQuery"
+      responses:
+        "200":
+          description: IP profile detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskIPProfileDetail" }
+        "400": { description: "`INVALID_IP`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_IP_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/ips/{ip}/actions:
+    post:
+      tags: [Admin Risk]
+      summary: Create a restriction from an IP profile
+      description: Creates a time-bounded manual restriction whose default subject is the IP. An explicit license, device or activation subject may be named instead. Product-bound keys cannot create a global IP restriction.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskIPAddress"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskRestrictionInput" }
+      responses:
+        "201":
+          description: Restriction created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestriction" }
+        "400": { description: "`INVALID_IP`, `BAD_REQUEST` or `INVALID_RISK_SCOPE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND` or `ACTIVATION_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_RESTRICTION_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/devices/{ref}:
+    get:
+      tags: [Admin Risk]
+      summary: Get a device risk profile
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskDeviceRef"
+        - $ref: "#/components/parameters/RiskProductQuery"
+      responses:
+        "200":
+          description: Device profile detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskDeviceProfileDetail" }
+        "400": { description: "`BAD_REQUEST`: product_id is required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/devices/{ref}/actions:
+    post:
+      tags: [Admin Risk]
+      summary: Create a restriction from a device profile
+      description: Creates a device-scoped manual restriction for the product in `product_id`.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskDeviceRef"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskRestrictionInput" }
+      responses:
+        "201":
+          description: Restriction created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestriction" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "409": { description: "`RISK_RESTRICTION_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/restrictions:
+    get:
+      tags: [Admin Risk]
+      summary: List manual and rule restrictions
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: status, in: query, schema: { type: string, enum: [active, expired, revoked, all] } }
+        - { name: subject_type, in: query, schema: { type: string, enum: [license, ip, device, activation] } }
+        - { name: subject_id, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Restrictions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestrictionList" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/restrictions/{id}:
+    delete:
+      tags: [Admin Risk]
+      summary: Revoke a restriction
+      description: A reason is required. Revoking a restriction does not modify license lifecycle status.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskRestrictionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskRestrictionRevokeInput" }
+      responses:
+        "200":
+          description: Revoked restriction
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestriction" }
+        "400": { description: "`BAD_REQUEST`: reason is required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_RESTRICTION_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_RESTRICTION_INACTIVE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/network-labels:
+    get:
+      tags: [Admin Risk]
+      summary: List IP network labels
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Network labels
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskLabelList" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Admin Risk]
+      summary: Create an IP network label
+      description: Labels are `trusted_egress`, `shared_nat` or `watch`. Trusted/shared labels feed rule exemptions and risk context; they do not replace the license hard allowlist.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskIPLabelInput" }
+      responses:
+        "201":
+          description: Label created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskIPLabel" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "409": { description: "`RISK_LABEL_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/network-labels/{id}:
+    patch:
+      tags: [Admin Risk]
+      summary: Update an IP network label
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskLabelID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskIPLabelUpdateInput" }
+      responses:
+        "200":
+          description: Updated label
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskIPLabel" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_LABEL_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_LABEL_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Admin Risk]
+      summary: Delete an IP network label
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskLabelID"
+      responses:
+        "204": { description: Label deleted }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_LABEL_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/policies:
+    get:
+      tags: [Admin Risk]
+      summary: List risk policies
+      x-required-scopes: [admin, "risk:read", "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: sort, in: query, schema: { type: string, enum: [updated_at, created_at, name, priority, enabled] } }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageOffset"
+      responses:
+        "200":
+          description: Policies with the rule catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskPolicyList" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Admin Risk]
+      summary: Create a risk policy
+      description: Creates the policy and its immutable version 1. Rules are validated against the allowlisted catalog.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskPolicyInput" }
+      responses:
+        "201":
+          description: Policy created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskPolicy" }
+        "400": { description: "`BAD_REQUEST`, `INVALID_RISK_SCOPE` or `INVALID_RISK_RULE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/policies/simulate:
+    post:
+      tags: [Admin Risk]
+      summary: Simulate a risk policy
+      description: Evaluates an unsaved rule set, an existing policy, or an effective-scope chain against supplied metrics. Never changes live policy or license state.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskSimulationInput" }
+      responses:
+        "200":
+          description: Simulation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskSimulationResult" }
+        "400": { description: "`BAD_REQUEST` or `INVALID_RISK_RULE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_NOT_FOUND` or `LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/policies/{id}:
+    get:
+      tags: [Admin Risk]
+      summary: Get a risk policy
+      x-required-scopes: [admin, "risk:read", "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskPolicyID"
+      responses:
+        "200":
+          description: Policy with active version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskPolicy" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    patch:
+      tags: [Admin Risk]
+      summary: Update a risk policy
+      description: Metadata-only edits do not create a version. Changing `mode`, `rules` or `note` appends and activates a new immutable version.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskPolicyID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskPolicyUpdateInput" }
+      responses:
+        "200":
+          description: Updated policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskPolicy" }
+        "400": { description: "`BAD_REQUEST`, `INVALID_RISK_SCOPE` or `INVALID_RISK_RULE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Admin Risk]
+      summary: Disable a risk policy
+      description: Soft-disables the policy; versions and event references remain available for audit.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskPolicyID"
+      responses:
+        "204": { description: Policy disabled }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/policies/{id}/versions:
+    get:
+      tags: [Admin Risk]
+      summary: List immutable policy versions
+      x-required-scopes: [admin, "risk:read", "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskPolicyID"
+      responses:
+        "200":
+          description: Policy versions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    properties:
+                      policy_id: { type: string }
+                      versions:
+                        type: array
+                        items: { $ref: "#/components/schemas/RiskPolicyVersion" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/signals:
+    post:
+      tags: [Admin Risk]
+      summary: Submit a custom risk signal
+      description: |
+        Customer-backend ingestion endpoint. `Idempotency-Key` is required.
+        `signal_type` must be a `custom.*` key; `value` is finite and
+        within `[-1e9, 1e9]`; `observed_at` must be within the last 30 days
+        and at most 5 minutes ahead; `context` is bounded and rejects
+        credential, email and secret-like fields.
+      x-required-scopes: [admin, "risk:signal:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskSignalIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskCustomSignalInput" }
+      responses:
+        "201":
+          description: Signal recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskSignal" }
+        "400": { description: "`IDEMPOTENCY_KEY_REQUIRED`, `INVALID_RISK_SIGNAL` or `BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`IDEMPOTENCY_IN_FLIGHT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "`IDEMPOTENCY_KEY_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/export:
+    get:
+      tags: [Admin Risk]
+      summary: Export filtered risk events
+      description: |
+        Raw-body CSV (default) or JSON array of up to 10,000 deduplicated
+        events, as an attachment with `Cache-Control: no-store`. The
+        export contains admin-visible event fields, including raw IP and
+        device reference, but never License Keys, tokens, passwords, full
+        email addresses, internal context or internal reason text. Each
+        export is written to the admin audit log.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - { name: status, in: query, schema: { type: string, enum: [open, acknowledged, resolved, dismissed, all] } }
+        - { name: severity, in: query, schema: { type: string, enum: [info, low, medium, high, critical] } }
+        - { name: decision, in: query, schema: { type: string, enum: [observe, notify, throttle, require_review, block, restrict] } }
+        - { name: rule_key, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: license_id, in: query, schema: { type: string, format: uuid } }
+        - { name: ip, in: query, schema: { type: string } }
+        - { name: device_ref, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Export file
+          content:
+            text/csv:
+              schema: { type: string }
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RiskEventExportRow" }
+        "400": { description: "`BAD_REQUEST`: invalid filters or export over 10,000 rows", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/licenses/{id}/risk:
+    get:
+      tags: [Admin Risk]
+      summary: Get a license's risk summary
+      description: Risk score, state, active restrictions and recent events. This is not a license lifecycle endpoint.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+      responses:
+        "200":
+          description: License risk summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskLicenseSummary" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/licenses/{id}/risk/timeline:
+    get:
+      tags: [Admin Risk]
+      summary: Get a license risk timeline
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+      responses:
+        "200":
+          description: Timeline
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskLicenseTimeline" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/licenses/{id}/risk/recheck:
+    post:
+      tags: [Admin Risk]
+      summary: Recompute a license's derived risk state
+      description: Recomputes score and state from current undismissed events. Does not modify license status or restrictions.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Recomputed state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskLicenseState" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/licenses/{id}/risk/restrictions:
+    post:
+      tags: [Admin Risk]
+      summary: Create a license risk restriction
+      description: Creates a time-bounded manual restriction on the license. The path license is always the subject.
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskRestrictionInput" }
+      responses:
+        "201":
+          description: Restriction created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestriction" }
+        "400": { description: "`BAD_REQUEST`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_RESTRICTION_CONFLICT`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/licenses/{id}/risk/restrictions/{restriction_id}:
+    delete:
+      tags: [Admin Risk]
+      summary: Revoke a license risk restriction
+      x-required-scopes: [admin, "risk:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/LicenseID"
+        - $ref: "#/components/parameters/RiskLicenseRestrictionID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskRestrictionRevokeInput" }
+      responses:
+        "200":
+          description: Revoked restriction
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskRestriction" }
+        "400": { description: "`BAD_REQUEST`: reason is required", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`LICENSE_NOT_FOUND` or `RISK_RESTRICTION_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "`RISK_RESTRICTION_INACTIVE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
 webhooks:
   # Every event Keygate posts. Each delivery is a POST of
   # application/json with the WebhookPayload envelope; see the
@@ -7758,6 +8851,305 @@ webhooks:
         "200":
           $ref: "#/components/responses/WebhookAck"
 
+  risk.event.created:
+    post:
+      tags: [Webhooks]
+      summary: A new non-observe risk event was created
+      description: |
+        Sent when a dynamic policy creates a new deduplicated risk event
+        and the resulting decision is above `observe`. Events produced in
+        `observe` mode are visible in the admin risk center but do not
+        dispatch a webhook. This event is product-scoped: it is delivered
+        only to endpoints subscribed to the event's product.
+
+        The payload is privacy-safe by default. `ip_hash` is a truncated
+        SHA-256 of the normalized IP and product id. `ip_address` is
+        present instead only when the deployment explicitly enables
+        `RISK_RAW_IP_IN_WEBHOOKS=true`. The payload never contains a
+        License Key, token, password, email address, internal context or
+        internal reason.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [event_id, license_id, product_id, severity, rule_key, decision, score_delta, occurred_at]
+                      properties:
+                        event_id: { type: string, format: uuid }
+                        license_id:
+                          type: string
+                          description: License id, or an empty string for an IP-only event with no license.
+                        product_id: { type: string, format: uuid }
+                        severity: { $ref: "#/components/schemas/RiskSeverity" }
+                        rule_key: { type: string }
+                        decision: { $ref: "#/components/schemas/RiskDecision" }
+                        score_delta: { type: integer }
+                        occurred_at: { type: string, format: date-time }
+                        device_ref:
+                          type: string
+                          description: Non-reversible device reference; omitted when not applicable.
+                        ip_hash:
+                          type: string
+                          description: Truncated SHA-256 pseudonym, scoped to the product. Present by default when an IP was observed.
+                        ip_address:
+                          type: string
+                          description: Raw normalized IP. Present only when `RISK_RAW_IP_IN_WEBHOOKS=true`.
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.event.acknowledged:
+    post:
+      tags: [Webhooks]
+      summary: A risk event was acknowledged
+      description: |
+        Sent after an admin acknowledges a risk event. Delivered only for
+        product-scoped events. The workflow payload omits raw IP, email,
+        credentials, subject identifiers, free-form notes and reasons.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [event_id, license_id, rule_key, severity, decision, status]
+                      properties:
+                        event_id: { type: string, format: uuid }
+                        license_id: { type: string, description: Empty for an IP-only event. }
+                        rule_key: { type: string }
+                        severity: { $ref: "#/components/schemas/RiskSeverity" }
+                        decision: { $ref: "#/components/schemas/RiskDecision" }
+                        status: { type: string, enum: [acknowledged] }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.event.resolved:
+    post:
+      tags: [Webhooks]
+      summary: A risk event was resolved
+      description: |
+        Sent after an admin resolves a risk event. Dismissing a false
+        positive does not dispatch a webhook. Delivered only for
+        product-scoped events; the workflow payload omits raw IP, email,
+        credentials, subject identifiers, free-form notes and reasons.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [event_id, license_id, rule_key, severity, decision, status]
+                      properties:
+                        event_id: { type: string, format: uuid }
+                        license_id: { type: string, description: Empty for an IP-only event. }
+                        rule_key: { type: string }
+                        severity: { $ref: "#/components/schemas/RiskSeverity" }
+                        decision: { $ref: "#/components/schemas/RiskDecision" }
+                        status: { type: string, enum: [resolved] }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.case.opened:
+    post:
+      tags: [Webhooks]
+      summary: A risk investigation case was opened
+      description: |
+        Sent when an admin opens a product-scoped risk investigation
+        case. The workflow payload omits raw IP, email, credentials,
+        subject identifiers, free-form notes and reasons.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [case_id, subject_type, severity, status, event_count]
+                      properties:
+                        case_id: { type: string, format: uuid }
+                        subject_type: { $ref: "#/components/schemas/RiskCaseSubject" }
+                        severity: { $ref: "#/components/schemas/RiskSeverity" }
+                        status: { type: string, enum: [open] }
+                        event_count: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.case.closed:
+    post:
+      tags: [Webhooks]
+      summary: A risk investigation case was closed
+      description: |
+        Sent when an admin moves a product-scoped case to `closed`. The
+        workflow payload omits raw IP, email, credentials, subject
+        identifiers, free-form notes, reasons and case resolution text.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [case_id, subject_type, severity, status]
+                      properties:
+                        case_id: { type: string, format: uuid }
+                        subject_type: { $ref: "#/components/schemas/RiskCaseSubject" }
+                        severity: { $ref: "#/components/schemas/RiskSeverity" }
+                        status: { type: string, enum: [closed] }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.restriction.applied:
+    post:
+      tags: [Webhooks]
+      summary: A time-bounded risk restriction was applied
+      description: |
+        Sent when an admin or a rule creates a product-scoped temporary
+        restriction. A global IP restriction has no product endpoint and
+        is not dispatched. The workflow payload omits raw IP, email,
+        credentials, subject identifiers, free-form notes and reasons.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [restriction_id, subject_type, action, source, status, expires_at]
+                      properties:
+                        restriction_id: { type: string, format: uuid }
+                        subject_type: { $ref: "#/components/schemas/RiskSubjectType" }
+                        action: { $ref: "#/components/schemas/RiskRestrictionAction" }
+                        source: { type: string, enum: [manual, rule] }
+                        status: { type: string, enum: [active] }
+                        expires_at: { type: string, format: date-time }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.restriction.revoked:
+    post:
+      tags: [Webhooks]
+      summary: A risk restriction was revoked
+      description: |
+        Sent when an admin revokes an active product-scoped restriction.
+        The workflow payload omits raw IP, email, credentials, subject
+        identifiers, free-form revocation reasons and internal context.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [restriction_id, subject_type, action, status, revoked_at]
+                      properties:
+                        restriction_id: { type: string, format: uuid }
+                        subject_type: { $ref: "#/components/schemas/RiskSubjectType" }
+                        action: { $ref: "#/components/schemas/RiskRestrictionAction" }
+                        status: { type: string, enum: [revoked] }
+                        revoked_at: { type: string, format: date-time }
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
+  risk.policy.updated:
+    post:
+      tags: [Webhooks]
+      summary: A risk policy was created, changed or disabled
+      description: |
+        Sent when an admin creates, updates or soft-disables a
+        product-scoped policy. A system-scope policy has no product
+        endpoint and is not dispatched. The workflow payload omits raw
+        IP, email, credentials, free-form policy text and internal notes.
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+        - $ref: "#/components/parameters/WebhookDeliveryHeader"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookPayload"
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required: [policy_id, scope_type, enabled]
+                      properties:
+                        policy_id: { type: string, format: uuid }
+                        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+                        version:
+                          type: integer
+                          minimum: 0
+                          description: The new immutable version, or 0 for a metadata-only update or disable.
+                        mode: { $ref: "#/components/schemas/RiskMode" }
+                        enabled: { type: boolean }
+                        rule_keys:
+                          type: array
+                          items: { type: string }
+                          description: Present when a policy is created; omitted on metadata-only updates and disable.
+      responses:
+        "200":
+          $ref: "#/components/responses/WebhookAck"
+
 components:
   parameters:
     ProductSlug:
@@ -7862,6 +9254,19 @@ components:
         Same key and same body replays the stored response (2xx or 4xx)
         for 24 hours. Keys are shared by all callers of the endpoint, so
         use random ones (UUIDv4). See Idempotency in the top-level docs.
+    RiskSignalIdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+      description: |
+        Required for custom risk signals. The first call records the
+        signal with a dedupe key derived from this value; retries with the
+        same key and body replay the first response. Use a random value
+        such as UUIDv4. See Idempotency in the top-level docs.
     PathLicenseKey:
       in: path
       name: license_key
@@ -7907,6 +9312,54 @@ components:
       in: query
       name: offset
       schema: { type: integer, default: 0, minimum: 0 }
+    RiskProductQuery:
+      in: query
+      name: product_id
+      required: false
+      description: Narrow to one product. A product-bound API key may not name another product.
+      schema: { type: string, format: uuid }
+    RiskEventID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    RiskCaseID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    RiskPolicyID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    RiskRestrictionID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    RiskLicenseRestrictionID:
+      in: path
+      name: restriction_id
+      required: true
+      schema: { type: string }
+    RiskLabelID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    RiskIPAddress:
+      in: path
+      name: ip
+      required: true
+      description: A normalized IPv4 or IPv6 address.
+      schema: { type: string }
+    RiskDeviceRef:
+      in: path
+      name: ref
+      required: true
+      description: The non-reversible device reference, not a raw hardware fingerprint.
+      schema: { type: string, maxLength: 256 }
     WebhookEventHeader:
       in: header
       name: X-Keygate-Event
@@ -9039,6 +10492,14 @@ components:
         - activation.went_quiet
         - activation.limit_reached
         - seat.invite_pending
+        - risk.event.created
+        - risk.event.acknowledged
+        - risk.event.resolved
+        - risk.case.opened
+        - risk.case.closed
+        - risk.restriction.applied
+        - risk.restriction.revoked
+        - risk.policy.updated
 
     WebhookPayload:
       type: object
@@ -9122,3 +10583,922 @@ components:
               type: array
               items: { type: string }
               description: Platforms of the release's artifacts
+
+    # ─── IP / device risk center ───
+
+    RiskSeverity:
+      type: string
+      enum: [info, low, medium, high, critical]
+
+    RiskMode:
+      type: string
+      enum: [observe, alert, enforce]
+
+    RiskDecision:
+      type: string
+      enum: [observe, notify, throttle, require_review, block, restrict]
+
+    RiskState:
+      type: string
+      enum: [normal, watch, review, restricted]
+
+    RiskScopeType:
+      type: string
+      enum: [system, product, plan, license]
+
+    RiskSubject:
+      type: string
+      enum: [license, ip, device]
+
+    RiskSubjectType:
+      type: string
+      enum: [license, ip, device, activation]
+
+    RiskCaseSubject:
+      type: string
+      enum: [license, ip, device]
+
+    RiskRuleAction:
+      type: string
+      enum:
+        - observe
+        - notify
+        - throttle
+        - require_review
+        - block_activation
+        - block_seat_claim
+        - block_verify
+        - block_download
+        - create_event
+
+    RiskRestrictionAction:
+      type: string
+      enum:
+        - throttle
+        - require_review
+        - block_activation
+        - block_seat_claim
+        - block_verify
+        - block_download
+
+    RiskCondition:
+      type: object
+      description: |
+        A bounded typed condition tree. A leaf uses `field`, `op` and
+        `value`; a composite uses exactly one of `all` or `any`. Maximum
+        depth is 3 and maximum total nodes per rule is 64. Field names,
+        operators and value types are validated against the selected
+        rule definition; free-form expressions are rejected.
+      minProperties: 1
+      properties:
+        all:
+          type: array
+          items: { $ref: "#/components/schemas/RiskCondition" }
+        any:
+          type: array
+          items: { $ref: "#/components/schemas/RiskCondition" }
+        field:
+          type: string
+          maxLength: 120
+          description: An allowlisted metric or network-context field from the rule definition.
+        op:
+          type: string
+          enum: [eq, neq, gt, gte, lt, lte, in, not_in]
+        value:
+          description: A scalar, boolean, or bounded list compatible with the field and operator.
+
+    RiskRuleDefinition:
+      type: object
+      description: One built-in rule definition from the allowlisted catalog.
+      required: [key, category, subject, description, fields, severity]
+      properties:
+        key:
+          type: string
+          maxLength: 80
+          description: Built-in key, or a validated `custom.*` key when looking up a custom signal rule.
+        category: { type: string }
+        subject: { $ref: "#/components/schemas/RiskSubject" }
+        description: { type: string }
+        fields:
+          type: array
+          items: { type: string }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+
+    RiskRule:
+      type: object
+      description: |
+        A typed policy rule. `conditions` is required for an enabled
+        rule. `enabled: false` creates an override that disables an
+        inherited rule of the same key and needs no conditions. An
+        omitted `enabled` means enabled.
+      required: [rule_key]
+      properties:
+        rule_key:
+          type: string
+          maxLength: 80
+          description: A catalog key or a `custom.*` key using the bounded identifier grammar.
+        enabled: { type: boolean, default: true }
+        subject:
+          allOf:
+            - $ref: "#/components/schemas/RiskSubject"
+          description: Defaults to the catalog rule's subject; custom rules support license, ip or device.
+        window:
+          type: string
+          enum: [5m, 15m, 1h, 24h, 7d]
+          default: 15m
+        conditions: { $ref: "#/components/schemas/RiskCondition" }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        score_delta: { type: integer, minimum: 0, maximum: 100, default: 0 }
+        actions:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/RiskRuleAction" }
+          description: Defaults to `[observe]`. An enforce policy applies only actions valid for the current operation.
+        dedupe_window:
+          type: string
+          description: Go duration string such as `30m` or `24h`; defaults to `1h`.
+        cooldown:
+          type: string
+          description: Go duration string such as `30m` or `24h`; defaults to `30m`.
+        trusted_egress_exempt: { type: boolean, default: false }
+
+    RiskEffectiveRule:
+      type: object
+      required: [rule, mode, policy_id, policy_version_id, policy_name, scope_type, scope_id, scope_rank, priority]
+      properties:
+        rule: { $ref: "#/components/schemas/RiskRule" }
+        mode: { $ref: "#/components/schemas/RiskMode" }
+        policy_id: { type: string, format: uuid }
+        policy_version_id: { type: string, format: uuid }
+        policy_name: { type: string }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        scope_rank: { type: integer }
+        priority: { type: integer }
+
+    RiskRuleMatch:
+      type: object
+      required: [rule, decision, actions, score_delta, reason]
+      properties:
+        rule: { $ref: "#/components/schemas/RiskEffectiveRule" }
+        decision: { $ref: "#/components/schemas/RiskDecision" }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRuleAction" }
+        score_delta: { type: integer }
+        reason: { type: string }
+
+    RiskEvaluationResult:
+      type: object
+      required: [matches, decision, actions, score_delta, reason]
+      properties:
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRuleMatch" }
+        decision: { $ref: "#/components/schemas/RiskDecision" }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRuleAction" }
+        score_delta: { type: integer }
+        reason: { type: string }
+
+    RiskMetricsByWindow:
+      type: object
+      description: Metrics keyed by window (`5m`, `15m`, `1h`, `24h`, `7d`), each containing allowlisted metric names.
+      additionalProperties:
+        type: object
+        additionalProperties: true
+
+    RiskCatalog:
+      type: object
+      required: [rules, windows, operators, severities, modes, actions]
+      properties:
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRuleDefinition" }
+        windows:
+          type: array
+          items: { type: string, enum: [5m, 15m, 1h, 24h, 7d] }
+        operators:
+          type: array
+          items: { type: string, enum: [eq, neq, gt, gte, lt, lte, in, not_in] }
+        severities:
+          type: array
+          items: { $ref: "#/components/schemas/RiskSeverity" }
+        modes:
+          type: array
+          items: { $ref: "#/components/schemas/RiskMode" }
+        actions:
+          type: array
+          items:
+            type: string
+            enum: [observe, notify, throttle, require_review, block_activation, block_seat_claim, block_verify, block_download]
+          description: The UI-facing action vocabulary. `create_event` is also accepted in rules as an observe-equivalent alias.
+
+    RiskPolicyVersion:
+      type: object
+      description: An immutable policy snapshot with a checksum.
+      required: [id, policy_id, version, schema_version, mode, rules, note, checksum, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        policy_id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        schema_version: { type: integer, minimum: 1 }
+        mode: { $ref: "#/components/schemas/RiskMode" }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRule" }
+        note: { type: string }
+        checksum: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RiskPolicy:
+      type: object
+      required: [id, name, description, scope_type, scope_id, enabled, priority, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        description: { type: string, maxLength: 1000 }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id:
+          type: string
+          description: Empty for a system-scope policy; product, plan or license id otherwise.
+        enabled: { type: boolean }
+        priority: { type: integer, minimum: -1000, maximum: 1000 }
+        active_version_id: { type: string, format: uuid }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        active_version: { $ref: "#/components/schemas/RiskPolicyVersion" }
+
+    RiskPolicyInput:
+      type: object
+      required: [name, scope_type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 1000 }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id:
+          type: string
+          description: Required for product, plan and license scopes; must be omitted or empty for system scope.
+        enabled: { type: boolean, default: false }
+        priority: { type: integer, minimum: -1000, maximum: 1000, default: 0 }
+        mode:
+          allOf:
+            - $ref: "#/components/schemas/RiskMode"
+          default: observe
+        rules:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/RiskRule" }
+        note: { type: string, maxLength: 1000 }
+
+    RiskPolicyUpdateInput:
+      type: object
+      minProperties: 1
+      description: |
+        Every field is optional, but at least one must be supplied.
+        Metadata edits update the policy row; changing `mode`, `rules` or
+        `note` appends and activates a new immutable version.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 1000 }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        enabled: { type: boolean }
+        priority: { type: integer, minimum: -1000, maximum: 1000 }
+        mode: { $ref: "#/components/schemas/RiskMode" }
+        rules:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/RiskRule" }
+        note: { type: string, maxLength: 1000 }
+
+    RiskPolicyList:
+      type: object
+      required: [policies, total, limit, offset, catalog]
+      properties:
+        policies:
+          type: array
+          items: { $ref: "#/components/schemas/RiskPolicy" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+        catalog:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRuleDefinition" }
+
+    RiskIPLabel:
+      type: object
+      required: [id, scope_type, scope_id, label, cidr, note, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        label:
+          type: string
+          enum: [trusted_egress, shared_nat, watch]
+        cidr: { type: string, description: Normalized IPv4/IPv6 address or CIDR prefix. }
+        note: { type: string, maxLength: 500 }
+        expires_at: { type: string, format: date-time }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RiskIPLabelInput:
+      type: object
+      required: [scope_type, label, cidr]
+      properties:
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        label:
+          type: string
+          enum: [trusted_egress, shared_nat, watch]
+        cidr:
+          type: string
+          description: IPv4/IPv6 address or CIDR prefix; normalized before storage.
+        note: { type: string, maxLength: 500 }
+        expires_at: { type: string, format: date-time }
+
+    RiskIPLabelUpdateInput:
+      type: object
+      minProperties: 1
+      description: At least one mutable field must be supplied.
+      properties:
+        label:
+          type: string
+          enum: [trusted_egress, shared_nat, watch]
+        cidr: { type: string }
+        note: { type: string, maxLength: 500 }
+        expires_at: { type: string, format: date-time }
+        clear_expires_at: { type: boolean, default: false }
+
+    RiskLabelList:
+      type: object
+      required: [labels, total, limit, offset]
+      properties:
+        labels:
+          type: array
+          items: { $ref: "#/components/schemas/RiskIPLabel" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RiskIPProfile:
+      type: object
+      required: [ip_address, first_seen_at, last_seen_at, license_count, device_count, request_count, blocked_count, risk_score, risk_state, is_hosting, is_proxy, is_vpn, is_tor, is_shared_network, is_trusted_egress, updated_at]
+      properties:
+        ip_address: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        license_count: { type: integer }
+        device_count: { type: integer }
+        request_count: { type: integer, format: int64 }
+        blocked_count: { type: integer, format: int64 }
+        risk_score: { type: integer, minimum: 0, maximum: 100 }
+        risk_state: { $ref: "#/components/schemas/RiskState" }
+        asn: { type: string }
+        organization: { type: string }
+        country_code: { type: string }
+        region: { type: string }
+        is_hosting: { type: boolean }
+        is_proxy: { type: boolean }
+        is_vpn: { type: boolean }
+        is_tor: { type: boolean }
+        is_shared_network: { type: boolean }
+        is_trusted_egress: { type: boolean }
+        classification_source: { type: string }
+        enriched_at: { type: string, format: date-time }
+        enrichment_expires_at: { type: string, format: date-time }
+        note: { type: string }
+        updated_at: { type: string, format: date-time }
+
+    RiskDeviceProfile:
+      type: object
+      required: [product_id, device_ref, first_seen_at, last_seen_at, license_count, seat_count, risk_score, risk_state, updated_at]
+      properties:
+        product_id: { type: string, format: uuid }
+        device_ref:
+          type: string
+          description: The existing non-reversible device reference, never a raw hardware fingerprint.
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        first_ip: { type: string }
+        last_ip: { type: string }
+        license_count: { type: integer }
+        seat_count: { type: integer }
+        risk_score: { type: integer, minimum: 0, maximum: 100 }
+        risk_state: { $ref: "#/components/schemas/RiskState" }
+        metadata:
+          type: object
+          additionalProperties: true
+        updated_at: { type: string, format: date-time }
+
+    RiskIPLicense:
+      type: object
+      required: [license_id, status, first_seen_at, last_seen_at, use_count, blocked_count]
+      properties:
+        license_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LicenseStatus" }
+        product_name: { type: string }
+        plan_name: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        use_count: { type: integer, format: int64 }
+        blocked_count: { type: integer, format: int64 }
+
+    RiskDeviceLicense:
+      type: object
+      required: [license_id, status, first_seen_at, last_seen_at]
+      properties:
+        license_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LicenseStatus" }
+        product_name: { type: string }
+        plan_name: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+
+    RiskSignal:
+      type: object
+      required: [id, signal_type, category, severity, score_delta, occurred_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        license_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        activation_id: { type: string, format: uuid }
+        device_seat_id: { type: string, format: uuid }
+        device_ref: { type: string }
+        ip_address: { type: string }
+        signal_type: { type: string }
+        category: { type: string }
+        value: { type: number, minimum: -1000000000, maximum: 1000000000 }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        score_delta: { type: integer }
+        context:
+          type: object
+          additionalProperties: true
+        dedupe_key: { type: string }
+        occurred_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    RiskCustomSignalInput:
+      type: object
+      description: |
+        A custom observation submitted by a trusted customer backend.
+        `signal_type` must be a `custom.*` key. The bound context is at
+        most 4096 bytes by default (configurable with
+        `RISK_MAX_CONTEXT_BYTES`), depth 4, 50 keys/items, and rejects
+        keys or values that look like credentials, tokens, License Keys or
+        email addresses.
+      required: [subject_type, subject_id, signal_type]
+      properties:
+        subject_type: { $ref: "#/components/schemas/RiskCaseSubject" }
+        subject_id:
+          type: string
+          maxLength: 256
+          description: License id, normalized IP address, or `product_id:device_ref` for a device.
+        product_id:
+          type: string
+          format: uuid
+          description: Required for an IP or unqualified device subject, optional for a license subject.
+        signal_type:
+          type: string
+          pattern: '^custom\.[a-z0-9_]+$'
+          maxLength: 64
+        value: { type: number, minimum: -1000000000, maximum: 1000000000 }
+        severity:
+          allOf:
+            - $ref: "#/components/schemas/RiskSeverity"
+          default: medium
+        observed_at:
+          type: string
+          format: date-time
+          description: At most 5 minutes in the future and no older than 30 days; defaults to now.
+        context:
+          type: object
+          additionalProperties: true
+
+    RiskEvent:
+      type: object
+      description: Admin-only deduplicated risk evidence. Never returned to SDK or portal callers.
+      required: [id, rule_key, category, severity, status, decision, score_delta, reason_code, context, dedupe_key, occurrences, first_seen_at, last_seen_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        license_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        activation_id: { type: string, format: uuid }
+        device_seat_id: { type: string, format: uuid }
+        device_ref: { type: string }
+        ip_address: { type: string }
+        policy_id: { type: string, format: uuid }
+        policy_version_id: { type: string, format: uuid }
+        rule_key: { type: string }
+        category: { type: string }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        status:
+          type: string
+          enum: [open, acknowledged, resolved, dismissed]
+        decision: { $ref: "#/components/schemas/RiskDecision" }
+        score_delta: { type: integer }
+        reason_code: { type: string }
+        internal_reason: { type: string }
+        context:
+          type: object
+          additionalProperties: true
+          description: Admin-only normalized evidence; excluded from exports and risk workflow webhooks.
+        dedupe_key: { type: string }
+        occurrences: { type: integer, minimum: 1 }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        acknowledged_by: { type: string }
+        acknowledged_at: { type: string, format: date-time }
+        resolved_by: { type: string }
+        resolved_at: { type: string, format: date-time }
+        resolution_note: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RiskEventList:
+      type: object
+      required: [events, total, limit, offset]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RiskEventTransitionInput:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: Required when resolving or dismissing; optional when acknowledging.
+        note:
+          type: string
+          maxLength: 4000
+          description: Admin resolution note. Defaults to `reason` when omitted on resolve/dismiss.
+
+    RiskEventExportRow:
+      type: object
+      required: [id, license_id, product_id, rule_key, category, severity, status, decision, score_delta, occurrences, reason_code, first_seen_at, last_seen_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        license_id: { type: string, description: Empty for an IP-only event. }
+        product_id: { type: string, description: Empty when the event is not product-scoped. }
+        ip_address: { type: string }
+        device_ref: { type: string }
+        rule_key: { type: string }
+        category: { type: string }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        status: { type: string, enum: [open, acknowledged, resolved, dismissed] }
+        decision: { $ref: "#/components/schemas/RiskDecision" }
+        score_delta: { type: integer }
+        occurrences: { type: integer }
+        reason_code: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        resolution_note: { type: string }
+
+    RiskCase:
+      type: object
+      required: [id, subject_type, subject_id, title, severity, status, summary, resolution, opened_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        subject_type: { $ref: "#/components/schemas/RiskCaseSubject" }
+        subject_id: { type: string }
+        title: { type: string, maxLength: 200 }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        status:
+          type: string
+          enum: [open, investigating, closed]
+        assignee_user_id: { type: string }
+        summary: { type: string, maxLength: 4000 }
+        resolution: { type: string, maxLength: 4000 }
+        opened_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        event_count: { type: integer, minimum: 0 }
+
+    RiskCaseList:
+      type: object
+      required: [cases, total, limit, offset]
+      properties:
+        cases:
+          type: array
+          items: { $ref: "#/components/schemas/RiskCase" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RiskCaseInput:
+      type: object
+      required: [subject_type, subject_id, title]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: Required for a device subject without a `product_id:device_ref` prefix; otherwise inferred or optional for an IP case.
+        subject_type: { $ref: "#/components/schemas/RiskCaseSubject" }
+        subject_id: { type: string, maxLength: 256 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        summary: { type: string, maxLength: 4000 }
+        event_ids:
+          type: array
+          maxItems: 100
+          items: { type: string, format: uuid }
+
+    RiskCaseUpdateInput:
+      type: object
+      minProperties: 1
+      description: |
+        At least one field is required. Moving a case to `closed`
+        requires a non-empty resolution, either already stored or supplied
+        in this update.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        severity: { $ref: "#/components/schemas/RiskSeverity" }
+        status:
+          type: string
+          enum: [open, investigating, closed]
+        assignee_user_id: { type: string, maxLength: 128 }
+        summary: { type: string, maxLength: 4000 }
+        resolution: { type: string, maxLength: 4000 }
+
+    RiskCaseNote:
+      type: object
+      required: [id, case_id, body, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        case_id: { type: string, format: uuid }
+        author_id: { type: string }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        created_at: { type: string, format: date-time }
+
+    RiskCaseDetail:
+      type: object
+      required: [case, events, notes]
+      properties:
+        case: { $ref: "#/components/schemas/RiskCase" }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        notes:
+          type: array
+          items: { $ref: "#/components/schemas/RiskCaseNote" }
+
+    RiskRestriction:
+      type: object
+      description: A time-bounded disposition. It never changes `licenses.status`.
+      required: [id, subject_type, subject_id, action, reason, source, starts_at, expires_at, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        subject_type: { $ref: "#/components/schemas/RiskSubjectType" }
+        subject_id: { type: string }
+        action: { $ref: "#/components/schemas/RiskRestrictionAction" }
+        reason: { type: string, maxLength: 500 }
+        source: { type: string, enum: [manual, rule] }
+        policy_id: { type: string, format: uuid }
+        policy_version_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [active, expired, revoked]
+        created_by: { type: string }
+        revoked_by: { type: string }
+        revoked_at: { type: string, format: date-time }
+        revoked_reason: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    RiskRestrictionInput:
+      type: object
+      description: |
+        A manual time-bounded restriction. `subject_type` and
+        `subject_id` default from the route when the route already names
+        a subject. A product-bound key cannot create a global IP
+        restriction.
+      required: [action, reason]
+      anyOf:
+        - required: [expires_at]
+        - required: [duration_seconds]
+      properties:
+        subject_type: { $ref: "#/components/schemas/RiskSubjectType" }
+        subject_id:
+          type: string
+          description: License id, normalized IP, activation id, or `product_id:device_ref` for a device.
+        product_id: { type: string, format: uuid }
+        action: { $ref: "#/components/schemas/RiskRestrictionAction" }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        expires_at:
+          type: string
+          format: date-time
+          description: Must be in the future and at most 90 days ahead.
+        duration_seconds:
+          type: integer
+          minimum: 60
+          maximum: 7776000
+          description: Alternative to `expires_at`; between 1 minute and 90 days.
+
+    RiskRestrictionRevokeInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    RiskRestrictionList:
+      type: object
+      required: [restrictions, total, limit, offset]
+      properties:
+        restrictions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRestriction" }
+        total: { type: integer }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RiskIPProfileDetail:
+      type: object
+      required: [profile, licenses, events, restrictions, signals]
+      properties:
+        profile: { $ref: "#/components/schemas/RiskIPProfile" }
+        licenses:
+          type: array
+          items: { $ref: "#/components/schemas/RiskIPLicense" }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        restrictions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRestriction" }
+        signals:
+          type: array
+          items: { $ref: "#/components/schemas/RiskSignal" }
+
+    RiskDeviceProfileDetail:
+      type: object
+      required: [profile, licenses, ips, events, restrictions, signals]
+      properties:
+        profile: { $ref: "#/components/schemas/RiskDeviceProfile" }
+        licenses:
+          type: array
+          items: { $ref: "#/components/schemas/RiskDeviceLicense" }
+        ips:
+          type: array
+          items: { $ref: "#/components/schemas/RiskIPProfile" }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        restrictions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRestriction" }
+        signals:
+          type: array
+          items: { $ref: "#/components/schemas/RiskSignal" }
+
+    RiskLicenseState:
+      type: object
+      description: |
+        Derived risk score and state for one license. This is independent
+        of `licenses.status`; score bands are normal (0-29), watch
+        (30-59), review (60-79) and restricted (80-100).
+      required: [license_id, risk_score, risk_state, open_events, open_cases, score_updated_at]
+      properties:
+        license_id: { type: string, format: uuid }
+        risk_score: { type: integer, minimum: 0, maximum: 100 }
+        risk_state: { $ref: "#/components/schemas/RiskState" }
+        open_events: { type: integer }
+        open_cases: { type: integer }
+        last_risk_at: { type: string, format: date-time }
+        score_updated_at: { type: string, format: date-time }
+
+    RiskLicenseSummary:
+      type: object
+      required: [state, restrictions, restriction_total, events, event_total]
+      properties:
+        state: { $ref: "#/components/schemas/RiskLicenseState" }
+        restrictions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRestriction" }
+        restriction_total: { type: integer }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        event_total: { type: integer }
+
+    RiskLicenseTimeline:
+      type: object
+      required: [events, signals, restrictions]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }
+        signals:
+          type: array
+          items: { $ref: "#/components/schemas/RiskSignal" }
+        restrictions:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRestriction" }
+
+    RiskSimulationInput:
+      type: object
+      description: |
+        Dry-run input. Supply either `policy_id`, unsaved `rules`, or just
+        `license_id` to evaluate the effective policy chain for that
+        license. Supplying `metrics` overlays computed window metrics.
+      properties:
+        policy_id: { type: string, format: uuid }
+        mode: { $ref: "#/components/schemas/RiskMode" }
+        rules:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/RiskRule" }
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id: { type: string }
+        license_id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        plan_id: { type: string, format: uuid }
+        operation:
+          type: string
+          enum: [activate, seat_claim, verify, usage, entitlement, floating_checkout, floating_heartbeat, download, feed, deactivate, floating_checkin, auth_failure]
+          default: verify
+        ip_address: { type: string }
+        device_ref: { type: string }
+        metrics:
+          type: object
+          additionalProperties: true
+
+    RiskSimulationResult:
+      type: object
+      required: [evaluation, effective_rules, metrics, is_trusted_egress, is_shared_network]
+      properties:
+        evaluation: { $ref: "#/components/schemas/RiskEvaluationResult" }
+        effective_rules:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEffectiveRule" }
+        metrics: { $ref: "#/components/schemas/RiskMetricsByWindow" }
+        is_trusted_egress: { type: boolean }
+        is_shared_network: { type: boolean }
+
+    RiskTrendPoint:
+      type: object
+      required: [date, total, high]
+      properties:
+        date: { type: string, format: date-time }
+        total: { type: integer, format: int64 }
+        high: { type: integer, format: int64 }
+
+    RiskTopLicense:
+      type: object
+      required: [license_id, status, risk_score, risk_state, open_events]
+      properties:
+        license_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LicenseStatus" }
+        product_name: { type: string }
+        plan_name: { type: string }
+        risk_score: { type: integer, minimum: 0, maximum: 100 }
+        risk_state: { $ref: "#/components/schemas/RiskState" }
+        open_events: { type: integer }
+        last_risk_at: { type: string, format: date-time }
+
+    RiskTopRule:
+      type: object
+      required: [rule_key, count]
+      properties:
+        rule_key: { type: string }
+        count: { type: integer, format: int64 }
+
+    RiskOverview:
+      type: object
+      required: [high_risk_licenses, open_events, open_cases, active_restrictions, blocked_24h, throttled_24h, trend, top_licenses, top_ips, top_rules, recent_events]
+      properties:
+        high_risk_licenses: { type: integer, format: int64 }
+        open_events: { type: integer, format: int64 }
+        open_cases: { type: integer, format: int64 }
+        active_restrictions: { type: integer, format: int64 }
+        blocked_24h: { type: integer, format: int64 }
+        throttled_24h: { type: integer, format: int64 }
+        trend:
+          type: array
+          items: { $ref: "#/components/schemas/RiskTrendPoint" }
+        top_licenses:
+          type: array
+          items: { $ref: "#/components/schemas/RiskTopLicense" }
+        top_ips:
+          type: array
+          items: { $ref: "#/components/schemas/RiskIPProfile" }
+        top_rules:
+          type: array
+          items: { $ref: "#/components/schemas/RiskTopRule" }
+        recent_events:
+          type: array
+          items: { $ref: "#/components/schemas/RiskEvent" }

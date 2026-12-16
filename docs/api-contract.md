@@ -41,6 +41,7 @@ whatever that consumer requires. They are the only exceptions above.
 | `GET /releases/:slug/upgrade.json` | a bare Tauri manifest, or `204` when there is no update |
 | `GET /admin/products/:id/signing-key/public.pem` | the PEM itself (`?format=raw` default, `?format=spki` for a standard SubjectPublicKeyInfo block) |
 | `GET /admin/licenses/export` | a CSV file, or a bare JSON array with `format=json`, as an attachment |
+| `GET /admin/risk/export` | a CSV file, or a bare JSON array with `format=json`, as an attachment |
 | `POST /webhook/stripe` | `{"received": …}`, for Stripe; **errors are not the envelope either** |
 | `GET /pay/:checkout_id` | a 302 to Stripe, plain text on error; outside `/api/` |
 
@@ -85,11 +86,12 @@ the first page. This changed: these lists used to return every row.
 - Every paginated list orders by a unique tiebreaker (`, id`) and sorts
   `NULL` last, so tied rows cannot repeat or vanish across pages.
 
-Paginated resource keys: `addons`, `api_keys`, `audit_logs`,
-`deliveries`, `events`, `licenses`, `members`, `plans`, `products`,
-`releases`, `seats`, `sessions`, `users`, `webhooks`. The license IP
-endpoints (`/admin/licenses/{id}/ip-activity` and `/ip-events`) use
-`items`, as shown in `openapi.yaml`.
+Paginated resource keys: `addons`, `api_keys`, `audit_logs`, `cases`,
+`deliveries`, `events`, `labels`, `licenses`, `members`, `plans`,
+`policies`, `products`, `releases`, `restrictions`, `seats`,
+`sessions`, `users`, `webhooks`. The license IP endpoints
+(`/admin/licenses/{id}/ip-activity` and `/ip-events`) use `items`, as
+shown in `openapi.yaml`.
 
 Some endpoints answer with a bounded collection and no paging at all:
 `/portal/licenses`, `/products/:slug/plans`, `/admin/system/migrations`
@@ -147,11 +149,15 @@ customer-portal ownership information, not part of the license identity.
 - `/admin/*` takes `Authorization: Bearer kg_live_…` or a session
   cookie. A key's scopes decide which routes it reaches: `admin` all
   of `/admin/*`, `licenses:write` the license routes, `releases:write`
-  the release routes; a route outside them is `403
-  INSUFFICIENT_SCOPE`. A `licenses:write` or `releases:write` key may be
-  bound to one product: it gets `403 PRODUCT_SCOPE_MISMATCH` reaching
-  for another product's resources, and its lists and the license export
-  narrow to its product. An `admin` key cannot be bound.
+  the release routes, and the risk center scopes `risk:read`,
+  `risk:write`, `risk:policy:write` and `risk:signal:write`. A route
+  outside a key's scopes answers `403 INSUFFICIENT_SCOPE`. Any
+  non-`admin` scoped key may be bound to one product: it gets `403
+  PRODUCT_SCOPE_MISMATCH` when reaching for another product's
+  resources or naming another `product_id`, and its lists and exports
+  narrow to that product. A product-bound key cannot create a global
+  IP restriction or a system-scope risk policy. An `admin` key cannot
+  be bound.
 - `/portal/*` is a customer session.
   `/portal/licenses/:license_key/activations` carries the key in the path;
   the server redacts that segment before logging and an SDK's own
@@ -233,23 +239,189 @@ for compatibility.
 | `IP_ALLOWLIST_CONFLICT` | 409 | Admin allowlist entry already exists after normalization |
 | `INVALID_IP` | 400 | An IP filter is not a valid IPv4/IPv6 address |
 
+## IP / device risk center
+
+The risk center is an **administrator-only** layer over the existing
+license IP audit, CIDR allowlist, device-seat single-IP switch and
+license lifecycle. Risk scores, rules, events, evidence, IP and device
+profiles, cases and investigation notes never appear in the customer
+portal or public SDK responses. The routes are under `/admin/risk/*`
+and `/admin/licenses/{id}/risk*`; see `openapi.yaml` for the exact scope
+each route requires.
+
+### Visibility and product isolation
+
+- All risk reads and writes require an admin session or an API key with
+  a matching `risk:*` scope. `risk:read` covers reads and the export;
+  `risk:write` covers triage, cases, restrictions and license recheck;
+  `risk:policy:write` covers policy and network-label writes or reads
+  where the route accepts it; `risk:signal:write` covers
+  customer-backend signal ingestion.
+- A product-bound key is narrowed to its product on every risk read and
+  write. Listing and export silently narrow to the bound product; a
+  request naming another product's resource or `product_id` answers
+  `403 PRODUCT_SCOPE_MISMATCH`.
+- A product-bound key cannot create a global IP restriction or a
+  system-scope policy. Such a request also answers `403
+  PRODUCT_SCOPE_MISMATCH`; it cannot be used to affect every product.
+
+### Dynamic evaluation and hard controls
+
+- Policies are immutable, versioned rule sets with `observe`, `alert`
+  or `enforce` mode. The default mode is `observe`: matching rules
+  create explainable events without changing the request. `alert`
+  notifies without blocking, and `enforce` applies only allowlisted
+  actions valid for the current operation (`throttle`,
+  `require_review`, `block_activation`, `block_seat_claim`,
+  `block_verify`, `block_download`).
+- Rules use typed, bounded conditions over an allowlisted catalog of
+  metrics and network context. SQL, scripts, regular expressions and
+  arbitrary expressions are rejected. A policy version is immutable
+  and carries a checksum; metadata-only edits do not create a version,
+  while changes to `mode`, `rules` or `note` do.
+- The dynamic risk engine **fails open** if its policy cache, rule
+  compilation, metric query or restriction lookup fails. This does not
+  weaken the existing hard controls: an enabled CIDR allowlist still
+  fails closed (`IP_UNAVAILABLE` when no usable IP is available,
+  `IP_NOT_ALLOWED` on a miss), and the per-license device-seat single-IP
+  check remains transactional and exact.
+- `POST /license/deactivate` and `POST /license/floating/checkin` are
+  exempt from dynamic restrictions so a customer can always release a
+  device or floating session. Admin, customer portal, public catalogue
+  and public release-feed metadata are also outside the dynamic engine.
+- The risk center never changes `licenses.status`. It does not
+  automatically suspend, revoke or permanently ban a license. Manual
+  restrictions are time-bounded (1 minute to 90 days), require a
+  reason, can be revoked with an audited reason, and allow only one
+  active restriction per subject and action.
+- A derived license risk score is in `0..100`, with states `normal`
+  (`0..29`), `watch` (`30..59`), `review` (`60..79`) and `restricted`
+  (`80..100`). It is separate from the license lifecycle status and
+  consideration of resolved or dismissed events follows the event
+  rules below.
+
+### Events, cases and restrictions
+
+- Risk events are deduplicated by rule, target and dedupe window. They
+  move from `open` to `acknowledged` and then `resolved` or `dismissed`.
+  Resolve and dismiss require a reason; dismissed and resolved events
+  stop contributing to the derived risk score. An invalid transition
+  answers `409 RISK_EVENT_STATE`.
+- Investigation cases group related events and move through `open`,
+  `investigating` and `closed`. Closing a case requires a non-empty
+  resolution. Case notes and case updates are admin-only and audited.
+- Restrictions are separate from license lifecycle state. They have a
+  start time, expiry, action, subject (`license`, `ip`, `device` or
+  `activation`), source and status (`active`, `expired`, `revoked`). A
+  duplicate active subject/action answers `409
+  RISK_RESTRICTION_CONFLICT`; revoking an inactive one answers `409
+  RISK_RESTRICTION_INACTIVE`.
+
+### Privacy, exports and webhooks
+
+- Raw IPs and device references are admin-only. Device profiles use the
+  existing non-reversible device reference, never a raw hardware serial
+  or fingerprint.
+- `GET /admin/risk/export` is a raw-body attachment with
+  `Cache-Control: no-store`, in CSV (default) or bare JSON array
+  (`format=json`), capped at 10,000 events. It contains admin-visible
+  event fields including raw IP and device reference, but never License
+  Keys, signing tokens, passwords, full email addresses, internal
+  context or internal reason text. Each export is audited.
+- `risk.event.created` webhooks include a truncated `ip_hash` by default
+  and include the raw IP only when the operator explicitly sets
+  `RISK_RAW_IP_IN_WEBHOOKS=true`. The workflow webhooks
+  (`risk.event.acknowledged`, `risk.event.resolved`, `risk.case.opened`,
+  `risk.case.closed`, `risk.restriction.applied`,
+  `risk.restriction.revoked` and `risk.policy.updated`) never include
+  raw IPs, email addresses, credentials, License Keys, subject
+  identifiers, free-form reasons, notes, titles, summaries or
+  resolutions. Global records with no product do not dispatch
+  product-scoped webhooks.
+- Risk scores, public decision thresholds and internal reasons are never
+  disclosed in an SDK-facing error. Public SDK calls only receive the
+  generic code and status documented above.
+
+### Custom signals
+
+`POST /admin/risk/signals` is the customer-backend ingestion endpoint
+and requires `risk:signal:write` and an `Idempotency-Key` header:
+
+- `signal_type` must be a `custom.*` key matching the bounded custom
+  identifier grammar and at most 64 characters.
+- `subject_type` is `license`, `ip` or `device`; a license subject may
+  be identified by id, an IP subject must be a normalized IPv4/IPv6
+  address, and a device subject is `product_id:device_ref` or a device
+  reference plus `product_id`. Product-bound keys cannot name another
+  product.
+- `value` is optional and finite, within `[-1e9, 1e9]`; `severity`
+  defaults to `medium` and takes `info`, `low`, `medium`, `high` or
+  `critical`.
+- `observed_at` is optional, defaults to now, may be at most 5 minutes
+  in the future and no older than 30 days.
+- `context` defaults to at most 4096 bytes (`RISK_MAX_CONTEXT_BYTES`),
+  has bounded depth and collection size, and rejects keys or values that
+  look like License Keys, passwords, tokens, secrets, API keys,
+  authorization data or email addresses.
+
+### Risk error codes
+
+| Code | Status | Meaning |
+|---|---|---|
+| `RISK_THROTTLED` | 429 | A dynamic policy throttled the request; `Retry-After` and `details.retry_after` give the wait in seconds |
+| `LICENSE_RESTRICTED` | 403 | An active block/restrict decision or temporary restriction applies to the operation |
+| `LICENSE_UNDER_REVIEW` | 403 | An active review requirement applies to activation or seat claiming |
+| `PRODUCT_SCOPE_MISMATCH` | 403 | A product-bound key named another product or tried to create a global/system-scope control |
+| `RISK_POLICY_NOT_FOUND` | 404 | Risk policy does not exist |
+| `RISK_EVENT_NOT_FOUND` | 404 | Risk event does not exist in the caller's scope |
+| `RISK_EVENT_STATE` | 409 | Risk event cannot make the requested transition |
+| `RISK_CASE_NOT_FOUND` | 404 | Risk case does not exist in the caller's scope |
+| `RISK_LABEL_NOT_FOUND` | 404 | Network label does not exist |
+| `RISK_LABEL_CONFLICT` | 409 | A normalized network label already exists |
+| `RISK_RESTRICTION_NOT_FOUND` | 404 | Risk restriction does not exist in the caller's scope |
+| `RISK_RESTRICTION_INACTIVE` | 409 | Risk restriction is already expired or revoked |
+| `RISK_RESTRICTION_CONFLICT` | 409 | An active restriction for the same subject and action already exists |
+| `RISK_IP_NOT_FOUND` | 404 | No risk/IP profile exists for the requested IP and product scope |
+| `INVALID_RISK_RULE` | 400 | Rule key, condition, operator, field, action or value is outside the allowlisted vocabulary |
+| `INVALID_RISK_SCOPE` | 400 | Policy or label scope is invalid or its target does not exist |
+| `INVALID_RISK_SIGNAL` | 400 | Custom signal type, subject, value, timestamp, severity or context is invalid |
+| `INVALID_IP` | 400 | An IP address or CIDR is not a valid normalized IPv4/IPv6 value |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | A custom risk signal omitted the required `Idempotency-Key` header |
+
 ## Idempotency
 
-Three endpoints accept an `Idempotency-Key` header:
+The public SDK endpoints and the idempotent risk-center POST routes
+accept an `Idempotency-Key` header:
 
 ```
 POST /license/activate
 POST /license/usage
 POST /license/floating/checkout
+POST /admin/risk/events/{id}/ack
+POST /admin/risk/events/{id}/resolve
+POST /admin/risk/events/{id}/dismiss
+POST /admin/risk/cases
+POST /admin/risk/cases/{id}/notes
+POST /admin/risk/ips/{ip}/actions
+POST /admin/risk/devices/{ref}/actions
+POST /admin/risk/policies
+POST /admin/risk/policies/simulate
+POST /admin/risk/network-labels
+POST /admin/risk/signals
+POST /admin/licenses/{id}/risk/recheck
+POST /admin/licenses/{id}/risk/restrictions
 ```
 
-A replay returns the first response and carries
-`Idempotent-Replayed: true`. Keys live 24h. The middleware answers
-before the handler runs:
+The header is optional on the three public SDK routes and on the
+risk-center routes **except** `POST /admin/risk/signals`, where it is
+required (`400 IDEMPOTENCY_KEY_REQUIRED` when omitted). A replay
+returns the first response and carries `Idempotent-Replayed: true`.
+Keys live 24h. The middleware answers before the handler runs:
 
 | Code | Status |
 |---|---|
 | `INVALID_IDEMPOTENCY_KEY` | 400 |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 |
 | `BODY_TOO_LARGE` | 413 (over 256 KiB) |
 | `IDEMPOTENCY_KEY_CONFLICT` | 422 (same key, different body) |
 | `IDEMPOTENCY_IN_FLIGHT` | 409 (`Retry-After: 1`) |
