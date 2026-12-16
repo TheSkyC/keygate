@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { type ChangeEvent, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
+import { HelpTip } from "@/components/help-tip"
 import { ProductSelect } from "@/components/product-select"
 import { showToast } from "@/components/toast"
 import {
@@ -444,11 +445,14 @@ export default function ReleasesPage() {
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>{t("releases.publishOlderTitle")}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {rich(t("releases.publishOlderDesc"), {
-                  version: <strong>{confirmPublish.rel.version}</strong>,
-                  latest: <strong>{confirmPublish.latest}</strong>,
-                })}
+              <AlertDialogDescription asChild>
+                <div>
+                  {rich(t("releases.publishOlderDesc"), {
+                    version: <strong>{confirmPublish.rel.version}</strong>,
+                    latest: <strong>{confirmPublish.latest}</strong>,
+                  })}
+                  <HelpTip className="ml-1.5 align-middle" text={t("releases.publishOlderDetails")} />
+                </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
             <div className="flex justify-end gap-2 pt-2">

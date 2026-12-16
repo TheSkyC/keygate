@@ -1528,7 +1528,9 @@ const pl = {
     "Trwale usuwa szkic i jego przesłane artefakty. Opublikowanych lub wycofanych wydań nie można usunąć.",
   "releases.publishOlderTitle": "Opublikować wersję niższą niż aktualna najnowsza?",
   "releases.publishOlderDesc":
-    "{version} jest starsza niż najnowsza wersja {latest}. Velopack i Tauri domyślnie odrzucają obniżenia, a Sparkle nie porównuje wersji ściśle według SemVer; wpis może pojawić się w historii poza kolejnością. Używaj tylko do backportów.",
+    "{version} jest starsza niż najnowsza wersja {latest}. Niektóre aktualizatory odrzucają obniżenia, a historia może być poza kolejnością; używaj tylko do backportów.",
+  "releases.publishOlderDetails":
+    "Velopack i Tauri domyślnie odrzucają obniżenia wersji; Sparkle używa własnego komparatora i nie porównuje wersji ściśle według SemVer.",
   "releases.publishAnyway": "Opublikuj mimo to",
   "releases.toastDraftCreated": "Szkic {version} utworzony. Dodaj artefakty, aby opublikować.",
   "releases.createDesc":

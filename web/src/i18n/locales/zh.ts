@@ -1410,9 +1410,10 @@ const zh = {
   "releases.unyankDesc": "这会把该版本放回公开的更新 feed，对应渠道的 SDK 客户端会重新把 v{version} 当作有效更新。",
   "releases.deleteDraftTitle": "删除草稿版本？",
   "releases.deleteDraftDesc": "永久删除这个草稿及其已上传的安装包。已发布或已撤回的版本不能删除。",
-  "releases.publishOlderTitle": "发布一个低于当前最新版本的版本？",
+  "releases.publishOlderTitle": "发布低于当前最新的版本？",
   "releases.publishOlderDesc":
-    "{version} 低于当前最新版本 {latest}。Velopack 和 Tauri 默认拒绝降级，Sparkle 不严格遵循 SemVer；该版本可能在历史记录中乱序，仅建议用于旧版本补丁。",
+    "{version} 低于当前最新版本 {latest}。部分更新器会拒绝降级，历史记录也可能乱序；仅建议用于旧版本补丁。",
+  "releases.publishOlderDetails": "Velopack 和 Tauri 默认拒绝降级；Sparkle 使用自己的比较规则，不严格遵循 SemVer。",
   "releases.publishAnyway": "仍然发布",
   "releases.toastDraftCreated": "已创建草稿 {version}，添加安装包后即可发布。",
   "releases.createDesc": "先创建版本记录，下一步再添加各平台的安装包。",

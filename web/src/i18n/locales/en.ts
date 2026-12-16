@@ -1495,7 +1495,9 @@ const en = {
     "Permanently removes the draft and its uploaded artifacts. Published or yanked releases cannot be deleted.",
   "releases.publishOlderTitle": "Publish a version below current latest?",
   "releases.publishOlderDesc":
-    "{version} is older than the current latest, {latest}. Velopack and Tauri reject downgrades by default and Sparkle is not strictly SemVer-aware; expect out-of-order history. Use this for backports only.",
+    "{version} is older than the current latest, {latest}. Some updaters reject downgrades and history may appear out of order; use this for backports only.",
+  "releases.publishOlderDetails":
+    "Velopack and Tauri reject downgrades by default; Sparkle uses its own comparator and is not strictly SemVer-aware.",
   "releases.publishAnyway": "Publish anyway",
   "releases.toastDraftCreated": "Draft {version} created. Add artifacts to publish.",
   "releases.createDesc":
