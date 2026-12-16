@@ -1566,8 +1566,8 @@ const zh = {
   // IP / device risk center
   "nav.risk": "风控中心",
   "licenses.risk": "风控",
-  "risk.title": "IP / 设备风控中心",
-  "risk.subtitle": "查看许可证、IP 与设备风险，并在不改变许可证状态的情况下执行限时处置。",
+  "risk.title": "风控中心",
+  "risk.subtitle": "查看许可证、IP 与设备风险并执行限时处置。",
   "risk.allProducts": "全部产品",
   "risk.productFilter": "产品筛选",
   "risk.tab.overview": "总览",

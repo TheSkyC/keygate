@@ -1657,9 +1657,8 @@ const en = {
   // IP / device risk center
   "nav.risk": "Risk Center",
   "licenses.risk": "Risk",
-  "risk.title": "IP / Device Risk Center",
-  "risk.subtitle":
-    "Review license, IP, and device risk, and apply time-bounded responses without changing license status.",
+  "risk.title": "Risk Center",
+  "risk.subtitle": "Review license, IP, and device risk and apply time-bounded responses.",
   "risk.allProducts": "All products",
   "risk.productFilter": "Product filter",
   "risk.tab.overview": "Overview",

@@ -1,4 +1,3 @@
-import { ShieldAlert } from "lucide-react"
 import { useState } from "react"
 import { ProductSelect } from "@/components/product-select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -18,14 +17,9 @@ export default function RiskCenterPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="rounded-xl bg-red-100 p-2.5 text-red-700">
-            <ShieldAlert className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">{t("risk.title")}</h1>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("risk.subtitle")}</p>
-          </div>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t("risk.title")}</h1>
+          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("risk.subtitle")}</p>
         </div>
         <ProductSelect
           value={productId}

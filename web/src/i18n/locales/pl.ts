@@ -1690,9 +1690,8 @@ const pl = {
   // IP / device risk center
   "nav.risk": "Centrum ryzyka",
   "licenses.risk": "Ryzyko",
-  "risk.title": "Centrum ryzyka IP / urządzeń",
-  "risk.subtitle":
-    "Przeglądaj ryzyko licencji, adresów IP i urządzeń oraz stosuj czasowe reakcje bez zmiany statusu licencji.",
+  "risk.title": "Centrum ryzyka",
+  "risk.subtitle": "Sprawdzaj ryzyko licencji, adresów IP i urządzeń oraz stosuj czasowe reakcje.",
   "risk.allProducts": "Wszystkie produkty",
   "risk.productFilter": "Filtr produktu",
   "risk.tab.overview": "Przegląd",
