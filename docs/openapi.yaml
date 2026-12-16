@@ -3577,7 +3577,7 @@ paths:
                 product_id: { type: string, format: uuid }
                 plan_id: { type: string, format: uuid }
                 email:
-                  type: string
+                  type: [string, "null"]
                   format: email
                   maxLength: 254
                   description: Optional bare address; empty, blank, or null stores `""` and skips email delivery and portal linking.
