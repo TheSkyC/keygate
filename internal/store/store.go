@@ -516,7 +516,7 @@ func (s *Store) ListAdmins(ctx context.Context, p Page) ([]*model.User, int, err
 func (s *Store) CreatePlaceholderUser(ctx context.Context, email string) error {
 	u := &model.User{
 		ID:    newID(),
-		Email: email,
+		Email: normalizeEmail(email),
 		Name:  "",
 		Role:  model.RoleUser,
 	}
