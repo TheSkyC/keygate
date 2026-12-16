@@ -650,6 +650,95 @@ func (s *RiskService) RecheckLicense(ctx context.Context, licenseID string) (*mo
 	return s.store.RecomputeLicenseRiskState(ctx, licenseID, s.halfLife)
 }
 
+// MaxContextBytes is the deployment's bound for risk context JSON.
+func (s *RiskService) MaxContextBytes() int {
+	if s == nil || s.maxContextBytes <= 0 {
+		return 4096
+	}
+	return s.maxContextBytes
+}
+
+// AssessSignal evaluates an accepted custom signal against the current
+// policy cache and records any matching events. It never enforces an
+// action on the caller: custom signals are inputs to policy, not
+// commands. Errors are returned for logging only; the signal itself is
+// already durable.
+func (s *RiskService) AssessSignal(ctx context.Context, req RiskCheckRequest, onlyRuleKey string) error {
+	if s == nil || !s.enabled {
+		return nil
+	}
+	start := time.Now()
+	defer func() { riskEvaluationDuration.Observe(time.Since(start).Seconds()) }()
+	s.ensureCache(ctx)
+	effective, labels, err := s.effectiveRules(req)
+	if err != nil {
+		riskEngineErrors.Inc()
+		return err
+	}
+	if onlyRuleKey != "" {
+		filtered := make([]risk.EffectiveRule, 0, 1)
+		for _, er := range effective {
+			if er.Rule.RuleKey == onlyRuleKey {
+				filtered = append(filtered, er)
+			}
+		}
+		effective = filtered
+	}
+	if len(effective) == 0 {
+		return nil
+	}
+	windows := make([]string, 0, len(effective))
+	ruleKeys := make([]string, 0, len(effective))
+	for _, er := range effective {
+		windows = append(windows, er.Rule.Window)
+		ruleKeys = append(ruleKeys, er.Rule.RuleKey)
+	}
+	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
+		LicenseID: req.LicenseID, ProductID: req.ProductID, PlanID: req.PlanID,
+		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef,
+		LicenseCreated: req.LicenseCreated, DeviceSeatMode: req.DeviceSeatMode,
+		Windows: windows, RuleKeys: ruleKeys,
+	})
+	if err != nil {
+		riskEngineErrors.Inc()
+		return err
+	}
+	trusted, shared := scopedLabels(labels, req, req.IPAddress)
+	for _, m := range metrics {
+		if v, ok := m["is_trusted_egress"].(bool); ok && v {
+			trusted = true
+		}
+		if v, ok := m["is_shared_network"].(bool); ok && v {
+			shared = true
+		}
+	}
+	ageMinutes := 0
+	if !req.LicenseCreated.IsZero() {
+		ageMinutes = max(0, int(time.Since(req.LicenseCreated).Minutes()))
+	}
+	result := risk.EvaluateRules(effective, metrics, req.Operation, trusted, shared, ageMinutes)
+	if len(result.Matches) == 0 {
+		return nil
+	}
+	scoreBefore := 0
+	if req.LicenseID != "" {
+		if st, err := s.store.ListLicenseRiskState(ctx, req.LicenseID); err == nil {
+			scoreBefore = st.RiskScore
+		}
+	}
+	recorded, err := s.recordEvaluation(ctx, req, result, effective, metrics, scoreBefore, time.Since(start))
+	if err != nil {
+		riskEngineErrors.Inc()
+		return err
+	}
+	for _, ev := range recorded {
+		if ev.Created && ev.Event != nil && s.webhook != nil && result.Decision != risk.DecisionObserve {
+			s.dispatchEventWebhook(ctx, ev.Event)
+		}
+	}
+	return nil
+}
+
 // SimulateInput is an admin-only dry run. Supplying PolicyID simulates
 // that policy's active version; otherwise Rules/Mode are used directly.
 type SimulateInput struct {

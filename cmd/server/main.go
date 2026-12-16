@@ -501,6 +501,7 @@ func main() {
 	entitlementH := handler.NewEntitlementHandler(entitlementSvc)
 	floatingH := handler.NewFloatingHandler(floatingSvc)
 	webhookAdminH := handler.NewWebhookAdminHandler(db, webhookSvc)
+	adminRiskH := &handler.AdminRiskHandler{Store: db, Risk: riskSvc}
 	systemH := handler.NewSystemHandler(db)
 	releaseAdminH := handler.NewReleaseAdminHandler(releaseSvc, db)
 	releasePublicH := handler.NewReleasePublicHandler(handler.ReleasePublicConfig{
@@ -1162,9 +1163,28 @@ func main() {
 	relWriteMW := append([]gin.HandlerFunc{}, baseAdminMW...)
 	relWriteMW = append(relWriteMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeReleasesWrite))
 
+	riskReadMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskReadMW = append(riskReadMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskRead))
+	riskWriteMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskWriteMW = append(riskWriteMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskWrite))
+	riskPolicyMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskPolicyMW = append(riskPolicyMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskPolicyWrite))
+	riskSignalMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskSignalMW = append(riskSignalMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskSignalWrite))
+	riskCatalogMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskCatalogMW = append(riskCatalogMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskRead, model.ScopeRiskPolicyWrite))
+	riskPolicyReadMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskPolicyReadMW = append(riskPolicyReadMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskRead, model.ScopeRiskPolicyWrite))
+
 	admin := v1.Group("/admin", adminMW...)
 	licWrite := v1.Group("/admin", licWriteMW...)
 	relWrite := v1.Group("/admin", relWriteMW...)
+	riskRead := v1.Group("/admin", riskReadMW...)
+	riskWrite := v1.Group("/admin", riskWriteMW...)
+	riskPolicy := v1.Group("/admin", riskPolicyMW...)
+	riskPolicyRead := v1.Group("/admin", riskPolicyReadMW...)
+	riskSignal := v1.Group("/admin", riskSignalMW...)
+	riskCatalog := v1.Group("/admin", riskCatalogMW...)
 	{
 		admin.GET("/stats", adminH.Stats)
 
@@ -1284,6 +1304,51 @@ func main() {
 		admin.GET("/audit-logs", adminH.ListAuditLogs)
 		admin.GET("/users", adminH.ListUsers)
 		admin.GET("/users/:id", adminH.GetUserDetail)
+
+		// ─── IP / device risk center ───
+		// Every route is admin-session or an explicitly scoped API
+		// key. Product-bound keys are narrowed again in each handler.
+		riskIdem := middleware.Idempotency(db)
+
+		riskRead.GET("/risk/overview", adminRiskH.Overview)
+		riskRead.GET("/risk/events", adminRiskH.ListEvents)
+		riskRead.GET("/risk/events/:id", adminRiskH.GetEvent)
+		riskRead.GET("/risk/cases", adminRiskH.ListCases)
+		riskRead.GET("/risk/cases/:id", adminRiskH.GetCase)
+		riskRead.GET("/risk/ips/:ip", adminRiskH.GetIPProfile)
+		riskRead.GET("/risk/devices/:ref", adminRiskH.GetDeviceProfile)
+		riskRead.GET("/risk/restrictions", adminRiskH.ListRestrictions)
+		riskRead.GET("/risk/network-labels", adminRiskH.ListNetworkLabels)
+		riskRead.GET("/risk/export", adminRiskH.ExportRiskEvents)
+		riskRead.GET("/licenses/:id/risk", adminRiskH.GetLicenseRisk)
+		riskRead.GET("/licenses/:id/risk/timeline", adminRiskH.GetLicenseRiskTimeline)
+		riskCatalog.GET("/risk/catalog", adminRiskH.RuleCatalog)
+
+		riskWrite.POST("/risk/events/:id/ack", riskIdem, adminRiskH.AckEvent)
+		riskWrite.POST("/risk/events/:id/resolve", riskIdem, adminRiskH.ResolveEvent)
+		riskWrite.POST("/risk/events/:id/dismiss", riskIdem, adminRiskH.DismissEvent)
+		riskWrite.POST("/risk/cases", riskIdem, adminRiskH.CreateCase)
+		riskWrite.PATCH("/risk/cases/:id", adminRiskH.UpdateCase)
+		riskWrite.POST("/risk/cases/:id/notes", riskIdem, adminRiskH.AddCaseNote)
+		riskWrite.POST("/risk/ips/:ip/actions", riskIdem, adminRiskH.CreateIPAction)
+		riskWrite.POST("/risk/devices/:ref/actions", riskIdem, adminRiskH.CreateDeviceAction)
+		riskWrite.DELETE("/risk/restrictions/:id", adminRiskH.RevokeRestriction)
+		riskWrite.POST("/licenses/:id/risk/recheck", riskIdem, adminRiskH.RecheckLicenseRisk)
+		riskWrite.POST("/licenses/:id/risk/restrictions", riskIdem, adminRiskH.CreateLicenseRestriction)
+		riskWrite.DELETE("/licenses/:id/risk/restrictions/:restriction_id", adminRiskH.RevokeLicenseRestriction)
+
+		riskPolicyRead.GET("/risk/policies", adminRiskH.ListPolicies)
+		riskPolicyRead.GET("/risk/policies/:id", adminRiskH.GetPolicy)
+		riskPolicyRead.GET("/risk/policies/:id/versions", adminRiskH.ListPolicyVersions)
+		riskPolicy.POST("/risk/policies", riskIdem, adminRiskH.CreatePolicy)
+		riskPolicy.POST("/risk/policies/simulate", riskIdem, adminRiskH.SimulatePolicy)
+		riskPolicy.PATCH("/risk/policies/:id", adminRiskH.UpdatePolicy)
+		riskPolicy.DELETE("/risk/policies/:id", adminRiskH.DeletePolicy)
+		riskPolicy.POST("/risk/network-labels", riskIdem, adminRiskH.CreateNetworkLabel)
+		riskPolicy.PATCH("/risk/network-labels/:id", adminRiskH.UpdateNetworkLabel)
+		riskPolicy.DELETE("/risk/network-labels/:id", adminRiskH.DeleteNetworkLabel)
+
+		riskSignal.POST("/risk/signals", riskIdem, adminRiskH.CreateSignal)
 
 		// ─── Releases (industry-standard bundle model) ───
 		// Resource: release with multiple platform artifacts (mirrors

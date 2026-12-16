@@ -648,6 +648,7 @@ func (s *Store) addCustomSignalMetrics(ctx context.Context, q RiskMetricQuery, w
 		Severity   string         `bun:"severity"`
 		Context    map[string]any `bun:"type:jsonb"`
 		OccurredAt time.Time      `bun:"occurred_at"`
+		ProductID  string         `bun:"product_id"`
 	}
 	if err := s.DB.NewRaw(query, args...).Scan(ctx, &rows); err != nil {
 		return err

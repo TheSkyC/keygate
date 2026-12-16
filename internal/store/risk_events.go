@@ -238,6 +238,7 @@ type RiskEventFilter struct {
 	DeviceRef string
 	From      *time.Time
 	To        *time.Time
+	Sort      Sort
 	Offset    int
 	Limit     int
 }
@@ -282,9 +283,12 @@ func (s *Store) ListRiskEvents(ctx context.Context, f RiskEventFilter) ([]*model
 	if err != nil {
 		return nil, 0, err
 	}
+	if f.Sort.Expr == "" {
+		f.Sort = Sort{Expr: "risk_event.last_seen_at", Desc: true}
+	}
+	q = applySort(q, f.Sort, "risk_event.id")
 	var out []*model.RiskEvent
-	err = q.OrderExpr("risk_event.last_seen_at DESC, risk_event.id DESC").
-		Offset(f.Offset).Limit(f.Limit).Scan(ctx, &out)
+	err = q.Offset(f.Offset).Limit(f.Limit).Scan(ctx, &out)
 	return out, total, err
 }
 
@@ -355,6 +359,7 @@ type RiskCaseFilter struct {
 	SubjectType string
 	SubjectID   string
 	ProductID   string
+	Sort        Sort
 	Offset      int
 	Limit       int
 }
@@ -380,9 +385,12 @@ func (s *Store) ListRiskCases(ctx context.Context, f RiskCaseFilter) ([]*model.R
 	if err != nil {
 		return nil, 0, err
 	}
+	if f.Sort.Expr == "" {
+		f.Sort = Sort{Expr: "risk_case.updated_at", Desc: true}
+	}
+	q = applySort(q, f.Sort, "risk_case.id")
 	var out []*model.RiskCase
-	err = q.OrderExpr("risk_case.updated_at DESC, risk_case.id DESC").
-		Offset(f.Offset).Limit(f.Limit).Scan(ctx, &out)
+	err = q.Offset(f.Offset).Limit(f.Limit).Scan(ctx, &out)
 	if err != nil || len(out) == 0 {
 		return out, total, err
 	}

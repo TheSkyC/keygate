@@ -28,8 +28,13 @@ var (
 // scope when productID is non-empty (system policies plus policies
 // owned by that product, its plans, or its licenses).
 func (s *Store) ListRiskPolicies(ctx context.Context, productID string) ([]*model.RiskPolicy, error) {
-	q := s.DB.NewSelect().Model((*model.RiskPolicy)(nil)).
-		OrderExpr("risk_policy.updated_at DESC, risk_policy.id ASC")
+	return s.ListRiskPoliciesSorted(ctx, productID, Sort{})
+}
+
+// ListRiskPoliciesSorted is ListRiskPolicies with a handler-validated
+// ordering. A zero Sort keeps the stable newest-first default.
+func (s *Store) ListRiskPoliciesSorted(ctx context.Context, productID string, sort Sort) ([]*model.RiskPolicy, error) {
+	q := s.DB.NewSelect().Model((*model.RiskPolicy)(nil))
 	if productID != "" {
 		q = q.Where(`(risk_policy.scope_type = 'system'
 			OR (risk_policy.scope_type = 'product' AND risk_policy.scope_id = ?)
@@ -40,6 +45,10 @@ func (s *Store) ListRiskPolicies(ctx context.Context, productID string) ([]*mode
 				SELECT 1 FROM licenses l WHERE l.id = risk_policy.scope_id AND l.product_id = ?
 			)))`, productID, productID, productID)
 	}
+	if sort.Expr == "" {
+		sort = Sort{Expr: "risk_policy.updated_at", Desc: true}
+	}
+	q = applySort(q, sort, "risk_policy.id")
 	var out []*model.RiskPolicy
 	if err := q.Scan(ctx, &out); err != nil {
 		return nil, err
