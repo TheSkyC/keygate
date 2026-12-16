@@ -2806,7 +2806,7 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 	var req struct {
 		ProductID           string `json:"product_id" binding:"required"`
 		PlanID              string `json:"plan_id" binding:"required"`
-		Email               string `json:"email" binding:"required"`
+		Email               string `json:"email"`
 		Notes               string `json:"notes"`
 		ExternalCustomerID  string `json:"external_customer_id"`
 		ExternalWorkspaceID string `json:"external_workspace_id"`
@@ -2820,7 +2820,7 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		KeyTemplate string `json:"key_template"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "product_id, plan_id, and email are required")
+		response.BadRequest(c, "product_id and plan_id are required")
 		return
 	}
 	if req.Quantity != nil && (*req.Quantity < 1 || *req.Quantity > model.MaxPlanQuantity) {
@@ -2834,11 +2834,14 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		return
 	}
 
-	// Kept as typed otherwise (lookups ignore case), but never padded.
+	// Email is optional contact and portal-ownership information. Keep
+	// the stored address trimmed, and validate it only when present.
 	req.Email = strings.TrimSpace(req.Email)
-	if appErr := apperr.ValidateEmail(req.Email); appErr != nil {
-		response.BadRequest(c, appErr.Message)
-		return
+	if req.Email != "" {
+		if appErr := apperr.ValidateEmail(req.Email); appErr != nil {
+			response.BadRequest(c, appErr.Message)
+			return
+		}
 	}
 	// External IDs are opaque to Keygate but we cap their length to
 	// keep them index-friendly. 256 chars is comfortably above what
@@ -3011,10 +3014,11 @@ func (h *AdminHandler) CreateLicense(c *gin.Context) {
 		})
 	}
 
-	// Email the customer their new license key. Best-effort: SMTP failure
-	// is logged inside SendLicenseCreated but doesn't fail the API call —
-	// the license is already persisted, and admin can resend manually.
-	if h.Email != nil {
+	// Email the customer their new license key when the license has an
+	// address. Best-effort: SMTP failure is logged inside SendLicenseCreated
+	// but doesn't fail the API call — the license is already persisted, and
+	// admin can resend manually.
+	if h.Email != nil && req.Email != "" {
 		productName, downloadURL := "", ""
 		if prod, err := h.Store.FindProductByID(c, l.ProductID); err == nil {
 			productName, downloadURL = prod.Name, prod.DownloadURL

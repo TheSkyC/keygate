@@ -197,3 +197,76 @@ func TestCreateLicenseBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateLicenseBatchEmailModes(t *testing.T) {
+	f := newAPIFixture(t)
+	h := &AdminHandler{Store: f.s}
+	create := func(body string) (int, map[string]any) {
+		return f.call(h.CreateLicenseBatch, http.MethodPost, "/admin/licenses/batch", body, nil)
+	}
+	data := func(out map[string]any) map[string]any {
+		d, _ := out["data"].(map[string]any)
+		return d
+	}
+	storedSummaries := func(batchID string) (total, empty, random int) {
+		t.Helper()
+		if err := f.s.DB.NewRaw(
+			"SELECT count(*), count(*) FILTER (WHERE email = ''), count(*) FILTER (WHERE email LIKE 'kg-%@example.com') FROM licenses WHERE batch_id = ?",
+			batchID,
+		).Scan(f.ctx, &total, &empty, &random); err != nil {
+			t.Fatalf("read batch email summaries: %v", err)
+		}
+		return total, empty, random
+	}
+
+	base := fmt.Sprintf(`"product_id":%q,"plan_id":%q`, f.prodA.ID, f.planA.ID)
+
+	code, out := create(fmt.Sprintf(`{%s,"count":3,"email_mode":"none"}`, base))
+	if code != http.StatusCreated {
+		t.Fatalf("none email mode = %d %v, want 201", code, out)
+	}
+	if got := data(out)["licenses"].([]any); len(got) != 3 {
+		t.Fatalf("none email mode returned %d licenses, want 3", len(got))
+	}
+	for _, item := range data(out)["licenses"].([]any) {
+		row := item.(map[string]any)
+		if email, ok := row["email"]; !ok || email != "" {
+			t.Fatalf("none email mode row email = %#v, want empty string", email)
+		}
+	}
+	batchID, _ := data(out)["batch_id"].(string)
+	if total, empty, random := storedSummaries(batchID); total != 3 || empty != 3 || random != 0 {
+		t.Fatalf("stored none-mode batch = total %d empty %d random %d, want 3/3/0", total, empty, random)
+	}
+
+	// Omitting both mode and domain is the new default no-email path.
+	code, out = create(fmt.Sprintf(`{%s,"count":2}`, base))
+	if code != http.StatusCreated {
+		t.Fatalf("omitted email mode = %d %v, want 201", code, out)
+	}
+	batchID, _ = data(out)["batch_id"].(string)
+	if total, empty, random := storedSummaries(batchID); total != 2 || empty != 2 || random != 0 {
+		t.Fatalf("stored omitted-mode batch = total %d empty %d random %d, want 2/2/0", total, empty, random)
+	}
+
+	// Existing callers that omit email_mode but send a domain remain random.
+	code, out = create(fmt.Sprintf(`{%s,"count":2,"email_domain":"example.com"}`, base))
+	if code != http.StatusCreated {
+		t.Fatalf("legacy random email request = %d %v, want 201", code, out)
+	}
+	batchID, _ = data(out)["batch_id"].(string)
+	if total, empty, random := storedSummaries(batchID); total != 2 || empty != 0 || random != 2 {
+		t.Fatalf("stored legacy random batch = total %d empty %d random %d, want 2/0/2", total, empty, random)
+	}
+
+	for name, body := range map[string]string{
+		"none with domain":           fmt.Sprintf(`{%s,"count":1,"email_mode":"none","email_domain":"example.com"}`, base),
+		"random without domain":      fmt.Sprintf(`{%s,"count":1,"email_mode":"random"}`, base),
+		"random with invalid domain": fmt.Sprintf(`{%s,"count":1,"email_mode":"random","email_domain":"not a domain"}`, base),
+	} {
+		code, out = create(body)
+		if code != http.StatusBadRequest {
+			t.Errorf("%s = %d %v, want 400", name, code, out)
+		}
+	}
+}

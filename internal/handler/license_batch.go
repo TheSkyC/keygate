@@ -22,7 +22,11 @@ import (
 	"github.com/tabloy/keygate/pkg/response"
 )
 
-const MaxLicenseBatchCount = 500
+const (
+	MaxLicenseBatchCount = 500
+	batchEmailModeNone   = "none"
+	batchEmailModeRandom = "random"
+)
 
 type createLicenseBatchRequest struct {
 	ProductID           string `json:"product_id" binding:"required"`
@@ -126,20 +130,34 @@ func (h *AdminHandler) CreateLicenseBatch(c *gin.Context) {
 	}
 
 	emailMode := strings.ToLower(strings.TrimSpace(req.EmailMode))
-	if emailMode == "" {
-		emailMode = "random"
-	}
-	if emailMode != "random" {
-		response.BadRequest(c, "email_mode must be random")
-		return
-	}
 	emailDomain := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(req.EmailDomain, "@")))
-	if emailDomain == "" {
-		response.BadRequest(c, "email_domain is required in random email mode")
-		return
+	// Older callers omit email_mode but still send email_domain; keep
+	// those on random mode. A request with neither creates licenses with
+	// no email, which is now a supported first-class state.
+	if emailMode == "" {
+		if emailDomain == "" {
+			emailMode = batchEmailModeNone
+		} else {
+			emailMode = batchEmailModeRandom
+		}
 	}
-	if appErr := apperr.ValidateEmail("kg-batch@" + emailDomain); appErr != nil {
-		response.BadRequest(c, "email_domain must be a valid email domain")
+	switch emailMode {
+	case batchEmailModeNone:
+		if emailDomain != "" {
+			response.BadRequest(c, "email_domain is not allowed when email_mode is none")
+			return
+		}
+	case batchEmailModeRandom:
+		if emailDomain == "" {
+			response.BadRequest(c, "email_domain is required in random email mode")
+			return
+		}
+		if appErr := apperr.ValidateEmail("kg-batch@" + emailDomain); appErr != nil {
+			response.BadRequest(c, "email_domain must be a valid email domain")
+			return
+		}
+	default:
+		response.BadRequest(c, "email_mode must be none or random")
 		return
 	}
 
@@ -256,10 +274,14 @@ func (h *AdminHandler) CreateLicenseBatch(c *gin.Context) {
 		}
 		seen[key] = sequence
 
+		email := ""
+		if emailMode == batchEmailModeRandom {
+			email = randomBatchEmail(emailDomain)
+		}
 		licenses = append(licenses, &model.License{
 			ProductID:           req.ProductID,
 			PlanID:              req.PlanID,
-			Email:               randomBatchEmail(emailDomain),
+			Email:               email,
 			LicenseKey:          key,
 			Status:              status,
 			Notes:               req.Notes,

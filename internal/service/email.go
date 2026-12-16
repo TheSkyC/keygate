@@ -357,6 +357,12 @@ func TemplateVariables() map[string][]string {
 }
 
 func (s *EmailService) Send(to, subject, htmlBody string) error {
+	// Licenses without an email address still exist. Direct callers must
+	// not reach a provider with an empty recipient (or an address made only
+	// of whitespace); queued mail is guarded by Store.EnqueueEmail as well.
+	if strings.TrimSpace(to) == "" {
+		return nil
+	}
 	cfg, err := s.resolve(context.Background())
 	if err != nil {
 		// A config read error is a real failure, not "skip": returning
