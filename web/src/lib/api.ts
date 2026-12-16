@@ -765,6 +765,22 @@ export const admin = {
   resetRiskEscalation: (data: RiskEscalationResetInput) =>
     post<{ reset: boolean; restriction_revoked: boolean }>("/admin/risk/escalations/reset", data),
 
+  listDeviceTransferPolicies: (params?: { product_id?: string; plan_id?: string; license_id?: string }) =>
+    get<DeviceTransferPolicyList>(`/admin/risk/device-transfer-policies?${listQuery(params)}`),
+  upsertDeviceTransferPolicy: (data: DeviceTransferPolicyInput) =>
+    put<DeviceTransferPolicy>("/admin/risk/device-transfer-policies", data),
+  deleteDeviceTransferPolicy: (scopeType: RiskScopeType, scopeId: string) =>
+    del<{ deleted: boolean }>(
+      `/admin/risk/device-transfer-policies?${listQuery({ scope_type: scopeType, scope_id: scopeId })}`,
+    ),
+  listDeviceTransfers: (params?: {
+    product_id?: string
+    license_id?: string
+    decision?: DeviceTransferDecision | ""
+    limit?: number
+    offset?: number
+  }) => get<Paged<{ transfers: DeviceTransferEvent[] }>>(`/admin/risk/device-transfers?${listQuery(params)}`),
+
   listEmergencySwitches: (params?: {
     operation?: string
     active_only?: "true" | "false"
@@ -1551,6 +1567,52 @@ export interface RiskGuardrailList {
   effective: RiskGuardrail
   defaults: RiskGuardrail
   scopes: RiskScopeType[]
+}
+
+export type DeviceTransferAction = "deny" | "review"
+export type DeviceTransferDecision = "allowed" | "denied" | "review_required"
+
+export interface DeviceTransferPolicy {
+  scope_type: RiskScopeType
+  scope_id: string
+  allow_transfer: boolean
+  cooldown_seconds: number
+  quota_limit: number
+  quota_window_minutes: number
+  over_limit_action: DeviceTransferAction
+  updated_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface DeviceTransferPolicyInput {
+  scope_type: RiskScopeType
+  scope_id: string
+  allow_transfer: boolean
+  cooldown_seconds: number
+  quota_limit: number
+  quota_window_minutes: number
+  over_limit_action: DeviceTransferAction
+}
+
+export interface DeviceTransferPolicyList {
+  policies: DeviceTransferPolicy[]
+  effective: DeviceTransferPolicy
+  defaults: DeviceTransferPolicy
+  scopes: RiskScopeType[]
+}
+
+export interface DeviceTransferEvent {
+  id: string
+  license_id: string
+  product_id: string
+  device_ref?: string
+  ip_address?: string
+  decision: DeviceTransferDecision
+  reason_code?: string
+  policy_scope_type?: RiskScopeType
+  policy_scope_id?: string
+  created_at: string
 }
 
 export interface RiskEscalationState {

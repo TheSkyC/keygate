@@ -38,6 +38,7 @@ import {
   type RiskScopeType,
 } from "@/lib/api"
 import { formatDate } from "@/lib/utils"
+import { RiskDeviceTransfersSection } from "./device-transfers"
 import { decisionTone, label, riskErrorText } from "./shared"
 
 const GUARDRAIL_SCOPES: RiskScopeType[] = ["system", "product", "plan", "license"]
@@ -342,6 +343,8 @@ export function RiskGuardrailsTab({ productId }: { productId: string }) {
           />
         </CardContent>
       </Card>
+
+      <RiskDeviceTransfersSection productId={productId} />
 
       <Dialog open={!!draft} onOpenChange={(open) => !open && setDraft(null)}>
         <DialogContent className="max-w-xl">
