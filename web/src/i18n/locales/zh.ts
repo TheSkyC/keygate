@@ -333,8 +333,7 @@ const zh = {
   "licenses.fixedKeyBatch": "固定卡密只能创建 1 张；批量创建请使用模板。",
   "licenses.convertToTemplate": "转换为模板",
   "licenses.keyTemplate": "卡密模板",
-  "licenses.keyTemplateHint":
-    "可用变量：{random}、{seq}、{batch}、{date}；批量模板至少包含 {random}、{seq} 或 {batch} 之一，确保每张卡密唯一。",
+  "licenses.keyTemplateHint": "可用变量：{random}、{seq}、{batch}、{date}；批量模板至少包含前三个变量之一。",
   "licenses.keyTemplatePreview": "结构预览",
   "licenses.keyTemplatePreviewHint": "真实的随机值和批次 ID 会在提交时由服务端生成。",
   "licenses.invalidKey": "只能使用字母、数字、连字符和下划线，长度不超过 128 个字符。",

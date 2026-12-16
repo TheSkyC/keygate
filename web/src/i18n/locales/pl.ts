@@ -382,7 +382,7 @@ const pl = {
   "licenses.convertToTemplate": "Użyj szablonu",
   "licenses.keyTemplate": "Szablon klucza licencyjnego",
   "licenses.keyTemplateHint":
-    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać co najmniej jeden z tych znaczników: {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
+    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii wymaga co najmniej jednej z pierwszych trzech zmiennych.",
   "licenses.keyTemplatePreview": "Podgląd struktury",
   "licenses.keyTemplatePreviewHint":
     "Rzeczywiste losowe wartości i identyfikator partii serwer przydziela podczas wysyłania.",

@@ -364,7 +364,7 @@ const en = {
   "licenses.convertToTemplate": "Convert to template",
   "licenses.keyTemplate": "License key template",
   "licenses.keyTemplateHint":
-    "Variables: {random}, {seq}, {batch}, {date}. Batch templates need at least one of {random}, {seq}, or {batch} so each key is unique.",
+    "Variables: {random}, {seq}, {batch}, {date}. Batch templates need at least one of the first three.",
   "licenses.keyTemplatePreview": "Structure preview",
   "licenses.keyTemplatePreviewHint": "The real random values and batch ID are assigned by the server when you submit.",
   "licenses.invalidKey": "Use only letters, numbers, hyphens, and underscores, up to 128 characters.",
