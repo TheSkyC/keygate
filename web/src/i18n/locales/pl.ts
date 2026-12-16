@@ -110,10 +110,10 @@ const pl = {
   "products.subtitle": "Zarządzaj swoimi produktami.",
   "products.new": "Nowy produkt",
   "products.feedGateOnTypeChange":
-    "Plan tego produktu sprzedaje okres aktualizacji, więc jego kanały aktualizacji będą wymagać licencji. Sprawdź to później w sekcji Wydania, Ustawienia aktualizacji.",
+    "Plan tego produktu ma okres aktualizacji, więc kanały aktualizacji produktu będą wymagać licencji. Sprawdź to później w Ustawieniach aktualizacji.",
   "products.downloadURL": "Strona pobierania (opcjonalnie)",
   "products.downloadURLHint":
-    "Strona, z której klienci pobierają produkt. Pojawia się jako przycisk Pobierz w wiadomościach e-mail z licencją ({{.DownloadURL}}). Podaj adres strony, nie bezpośredni link do pliku.",
+    "Strona otwierana przyciskiem Pobierz w e-mailach z licencją; podaj adres strony, nie bezpośredni link do pliku.",
   "products.updateSettings": "Ustawienia aktualizacji",
   "products.slug": "Slug",
   "products.licensePrefix": "Prefiks klucza licencyjnego",
@@ -1528,7 +1528,7 @@ const pl = {
     "Trwale usuwa szkic i jego przesłane artefakty. Opublikowanych lub wycofanych wydań nie można usunąć.",
   "releases.publishOlderTitle": "Opublikować wersję niższą niż aktualna najnowsza?",
   "releases.publishOlderDesc":
-    "Publikowanie {version}, starszej niż {latest}. Velopack i Tauri domyślnie odrzucają obniżenia wersji; standardowy komparator Sparkle nie rozumie SemVer. To wydanie pojawi się w historii nie po kolei — odpowiednie dla backportów.",
+    "{version} jest starsza niż najnowsza wersja {latest}. Velopack i Tauri domyślnie odrzucają obniżenia, a Sparkle nie porównuje wersji ściśle według SemVer; wpis może pojawić się w historii poza kolejnością. Używaj tylko do backportów.",
   "releases.publishAnyway": "Opublikuj mimo to",
   "releases.toastDraftCreated": "Szkic {version} utworzony. Dodaj artefakty, aby opublikować.",
   "releases.createDesc":

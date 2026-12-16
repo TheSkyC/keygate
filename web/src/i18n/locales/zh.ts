@@ -104,11 +104,9 @@ const zh = {
   "products.title": "产品管理",
   "products.subtitle": "管理您的软件产品。",
   "products.new": "新建产品",
-  "products.feedGateOnTypeChange":
-    "这个产品的套餐在卖维护期，所以它的更新 feed 会要求许可证。之后可以在发布管理的更新设置里查看。",
+  "products.feedGateOnTypeChange": "此产品的套餐已设置维护期，因此更新 feed 将要求许可证；之后可在“更新设置”中查看。",
   "products.downloadURL": "下载页面（可选）",
-  "products.downloadURLHint":
-    "客户下载本产品的页面。会在许可证邮件中显示为“下载”按钮（{{.DownloadURL}}）。请填页面地址，不要直接填文件链接。",
+  "products.downloadURLHint": "许可证邮件中“下载”按钮的页面地址；请填页面地址，不要填文件直链。",
   "products.updateSettings": "更新设置",
   "products.slug": "标识符",
   "products.licensePrefix": "许可证密钥前缀",
@@ -1416,7 +1414,7 @@ const zh = {
   "releases.deleteDraftDesc": "永久删除这个草稿及其已上传的安装包。已发布或已撤回的版本不能删除。",
   "releases.publishOlderTitle": "发布一个低于当前最新版本的版本？",
   "releases.publishOlderDesc":
-    "将要发布 {version}，它比 {latest} 更旧。Velopack 和 Tauri 默认拒绝降级，Sparkle 的标准比较方式也不遵循 SemVer。这个版本在历史记录里会排在不按顺序的位置，适合给旧版本发布补丁。",
+    "{version} 低于当前最新版本 {latest}。Velopack 和 Tauri 默认拒绝降级，Sparkle 不严格遵循 SemVer；该版本可能在历史记录中乱序，仅建议用于旧版本补丁。",
   "releases.publishAnyway": "仍然发布",
   "releases.toastDraftCreated": "已创建草稿 {version}，添加安装包后即可发布。",
   "releases.createDesc": "先创建版本记录，下一步再添加各平台的安装包。",

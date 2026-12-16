@@ -106,10 +106,10 @@ const en = {
   "products.subtitle": "Manage your software products.",
   "products.new": "New Product",
   "products.feedGateOnTypeChange":
-    "A plan of this product sells an update period, so its update feeds will require a license. Review it later in Releases, Update settings.",
+    "A plan for this product has an update period, so the product's update feeds will require a license. Review this later in Update settings.",
   "products.downloadURL": "Download page (optional)",
   "products.downloadURLHint":
-    "Your page where customers download the product. Shown as a Download button in license emails ({{.DownloadURL}}). Link to a page, not directly to a file.",
+    "Page used for the Download button in license emails; enter a page URL, not a direct file link.",
   "products.updateSettings": "Update settings",
   "products.slug": "Slug",
   "products.licensePrefix": "License key prefix",
@@ -1495,7 +1495,7 @@ const en = {
     "Permanently removes the draft and its uploaded artifacts. Published or yanked releases cannot be deleted.",
   "releases.publishOlderTitle": "Publish a version below current latest?",
   "releases.publishOlderDesc":
-    "Publishing {version}, older than {latest}. Velopack and Tauri reject downgrades by default; Sparkle's standard comparator is not SemVer-aware. This release will appear in your history out of order — appropriate for backports.",
+    "{version} is older than the current latest, {latest}. Velopack and Tauri reject downgrades by default and Sparkle is not strictly SemVer-aware; expect out-of-order history. Use this for backports only.",
   "releases.publishAnyway": "Publish anyway",
   "releases.toastDraftCreated": "Draft {version} created. Add artifacts to publish.",
   "releases.createDesc":
