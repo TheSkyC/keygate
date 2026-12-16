@@ -7103,6 +7103,47 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /admin/risk/reports/operations:
+    get:
+      tags: [Admin Risk]
+      summary: Risk operations report
+      description: |
+        Aggregate operational outcomes for a UTC range. Event and case
+        metrics use rows opened in the range and report their current
+        outcome. Dismissal and recovery rates are outcome proxies, not
+        false-positive precision. The response carries no raw IP, device
+        reference, license identifier, rule evidence or case note. Date-only
+        `to` includes the whole selected UTC day; RFC3339 `to` is exclusive.
+        Defaults to the previous 30 days; the maximum range is 366 days.
+      x-required-scopes: [admin, "risk:read"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/RiskProductQuery"
+        - name: from
+          in: query
+          description: "Inclusive UTC start: RFC3339 timestamp or YYYY-MM-DD date."
+          schema: { type: string }
+        - name: to
+          in: query
+          description: "Exclusive UTC end timestamp, or inclusive YYYY-MM-DD date expanded to the next midnight."
+          schema: { type: string }
+      responses:
+        "200":
+          description: Aggregate operations metrics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskOperationsReport" }
+        "400":
+          description: "`INVALID_TIME`, `RISK_REPORT_INVALID_RANGE`, or `RISK_REPORT_RANGE_TOO_LARGE`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /admin/risk/catalog:
     get:
       tags: [Admin Risk]
@@ -12214,6 +12255,89 @@ components:
       properties:
         rule_key: { type: string }
         count: { type: integer, format: int64 }
+
+    RiskOperationsSummary:
+      type: object
+      required:
+        - escalation_transitions
+        - escalation_guardrail_downgrades
+        - escalation_guardrail_downgrade_rate
+        - auto_restrictions_created
+        - auto_restrictions_expired
+        - auto_restrictions_revoked
+        - auto_restrictions_active
+        - auto_restrictions_recovered
+        - auto_restriction_recovery_rate
+        - events_created
+        - events_open
+        - events_acknowledged
+        - events_resolved
+        - events_dismissed
+        - events_triaged
+        - events_closed
+        - event_triage_rate
+        - event_dismissal_rate
+        - cases_opened
+        - cases_assigned
+        - cases_open
+        - cases_investigating
+        - cases_closed
+        - case_assignment_rate
+        - case_closure_rate
+      properties:
+        escalation_transitions: { type: integer, format: int64 }
+        escalation_guardrail_downgrades: { type: integer, format: int64 }
+        escalation_guardrail_downgrade_rate: { type: number, format: double, minimum: 0, maximum: 1 }
+        auto_restrictions_created: { type: integer, format: int64 }
+        auto_restrictions_expired: { type: integer, format: int64 }
+        auto_restrictions_revoked: { type: integer, format: int64 }
+        auto_restrictions_active: { type: integer, format: int64 }
+        auto_restrictions_recovered: { type: integer, format: int64 }
+        auto_restriction_recovery_rate: { type: number, format: double, minimum: 0, maximum: 1 }
+        events_created: { type: integer, format: int64 }
+        events_open: { type: integer, format: int64 }
+        events_acknowledged: { type: integer, format: int64 }
+        events_resolved: { type: integer, format: int64 }
+        events_dismissed: { type: integer, format: int64 }
+        events_triaged: { type: integer, format: int64 }
+        events_closed: { type: integer, format: int64 }
+        event_triage_rate: { type: number, format: double, minimum: 0, maximum: 1 }
+        event_dismissal_rate:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: Dismissed divided by closed events; an outcome proxy, not a false-positive rate.
+        cases_opened: { type: integer, format: int64 }
+        cases_assigned: { type: integer, format: int64 }
+        cases_open: { type: integer, format: int64 }
+        cases_investigating: { type: integer, format: int64 }
+        cases_closed: { type: integer, format: int64 }
+        case_assignment_rate: { type: number, format: double, minimum: 0, maximum: 1 }
+        case_closure_rate: { type: number, format: double, minimum: 0, maximum: 1 }
+
+    RiskTierDistribution:
+      type: object
+      required: [tier, transitions, guardrail_downgrades]
+      properties:
+        tier: { type: integer, minimum: 0 }
+        transitions: { type: integer, format: int64 }
+        guardrail_downgrades: { type: integer, format: int64 }
+
+    RiskOperationsReport:
+      type: object
+      required: [range, summary, tiers]
+      properties:
+        range:
+          type: object
+          required: [from, to]
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+        summary: { $ref: "#/components/schemas/RiskOperationsSummary" }
+        tiers:
+          type: array
+          items: { $ref: "#/components/schemas/RiskTierDistribution" }
 
     RiskOverview:
       type: object

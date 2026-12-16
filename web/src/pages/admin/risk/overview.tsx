@@ -19,6 +19,7 @@ import { useI18n } from "@/i18n"
 import { admin } from "@/lib/api"
 import { riskCapabilities } from "@/lib/risk-access"
 import { dateLocale, formatDate } from "@/lib/utils"
+import { RiskOperationsReportSection } from "./operations-report"
 import { label, riskErrorText, severityTone, stateTone } from "./shared"
 
 function MetricCard({
@@ -330,6 +331,8 @@ export function RiskOverviewTab({ productId }: { productId: string }) {
           </CardContent>
         </Card>
       </div>
+
+      <RiskOperationsReportSection productId={productId} />
     </div>
   )
 }

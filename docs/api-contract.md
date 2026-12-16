@@ -410,6 +410,30 @@ each route requires.
   licence status or billing entitlement, and the existing per-licence
   single-IP seat limit keeps its fail-closed transaction semantics.
 
+### Operational reports
+
+- `GET /admin/risk/reports/operations` returns aggregate-only metrics for
+  a UTC range and optional `product_id`. It requires `risk:read`; a
+  product-bound API key is narrowed to its product and cannot request
+  another one. The response contains no raw IP, device reference, license
+  identifier, rule evidence or case note.
+- `from` and `to` accept RFC3339 timestamps or `YYYY-MM-DD` dates. A
+  date-only `to` includes the whole selected UTC day; an RFC3339 `to` is
+  exclusive. The default range is the previous 30 days and the maximum is
+  366 days.
+- Event and case outcomes are cohorts opened in the selected range, with
+  their current status. Event triage coverage is acknowledged, resolved
+  or dismissed divided by created events. Closed-event dismissal is
+  dismissed divided by resolved plus dismissed; it is an **outcome proxy,
+  not a false-positive rate**. Automatic-restriction recovery is expired
+  or revoked divided by automatic (`source=rule`) restrictions created in
+  the range. Case assignment and closure rates use cases opened in the
+  range.
+- Ladder tiers count recorded transitions by `to_tier`: first trigger,
+  tier changes and guardrail downgrades. They do not claim every repeated
+  rule hit; the deduplicated event and decision tables remain the source
+  for those details.
+
 ### Events, cases and restrictions
 
 - Risk events are deduplicated by rule, target and dedupe window. They
@@ -482,6 +506,8 @@ and requires `risk:signal:write` and an `Idempotency-Key` header:
 | `RISK_GUARDRAIL_BLOCKED` | 409 | A guardrail rejected a new restriction until an explicit audited override is supplied |
 | `RISK_GUARDRAIL_NOT_FOUND` | 404 | Guardrail override does not exist |
 | `RISK_ESCALATION_NOT_FOUND` | 404 | Escalation bucket does not exist |
+| `RISK_REPORT_INVALID_RANGE` | 400 | Report `from` is not before `to` |
+| `RISK_REPORT_RANGE_TOO_LARGE` | 400 | Report range exceeds 366 days |
 | `EMERGENCY_SWITCH_ACTIVE` | 409 | The operation already has an active emergency pause |
 | `EMERGENCY_SWITCH_NOT_FOUND` | 404 | Emergency pause does not exist |
 | `EMERGENCY_SWITCH_INACTIVE` | 409 | Emergency pause was already revoked |

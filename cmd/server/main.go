@@ -1378,6 +1378,7 @@ func main() {
 		riskIdem := middleware.Idempotency(db)
 
 		riskRead.GET("/risk/overview", adminRiskH.Overview)
+		riskRead.GET("/risk/reports/operations", adminRiskH.OperationsReport)
 		riskRead.GET("/risk/events", adminRiskH.ListEvents)
 		riskRead.GET("/risk/events/:id", adminRiskH.GetEvent)
 		riskRead.GET("/risk/guardrails", adminRiskH.ListGuardrails)

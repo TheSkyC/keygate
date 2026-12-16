@@ -636,6 +636,8 @@ export const admin = {
   // internal evidence and cross-license IP history stay inside the admin
   // surface. A product-bound API key is still narrowed by the server.
   getRiskOverview: (params?: { product_id?: string }) => get<RiskOverview>(`/admin/risk/overview?${listQuery(params)}`),
+  getRiskOperationsReport: (params?: { product_id?: string; from?: string; to?: string }) =>
+    get<RiskOperationsReport>(`/admin/risk/reports/operations?${listQuery(params)}`),
   getRiskCatalog: () => get<RiskCatalog>("/admin/risk/catalog"),
   listRiskPolicyTemplates: () => get<{ templates: RiskPolicyTemplate[] }>("/admin/risk/policy-templates"),
   listRiskEvents: (params?: {
@@ -1897,6 +1899,46 @@ export interface RiskOverview {
   top_rules: RiskTopRule[]
   recent_events: RiskEvent[]
   escalation_summary?: RiskEscalationSummary
+}
+
+export interface RiskOperationsSummary {
+  escalation_transitions: number
+  escalation_guardrail_downgrades: number
+  escalation_guardrail_downgrade_rate: number
+  auto_restrictions_created: number
+  auto_restrictions_expired: number
+  auto_restrictions_revoked: number
+  auto_restrictions_active: number
+  auto_restrictions_recovered: number
+  auto_restriction_recovery_rate: number
+  events_created: number
+  events_open: number
+  events_acknowledged: number
+  events_resolved: number
+  events_dismissed: number
+  events_triaged: number
+  events_closed: number
+  event_triage_rate: number
+  event_dismissal_rate: number
+  cases_opened: number
+  cases_assigned: number
+  cases_open: number
+  cases_investigating: number
+  cases_closed: number
+  case_assignment_rate: number
+  case_closure_rate: number
+}
+
+export interface RiskTierDistribution {
+  tier: number
+  transitions: number
+  guardrail_downgrades: number
+}
+
+export interface RiskOperationsReport {
+  range: { from: string; to: string }
+  summary: RiskOperationsSummary
+  tiers: RiskTierDistribution[]
 }
 
 export interface RiskRuleMatch {
