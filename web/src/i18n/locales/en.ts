@@ -154,14 +154,14 @@ const en = {
   "plans.maxSeats": "Max Seats",
   "plans.maxSeatsHint": "Maximum people, including the owner; 0 means unlimited.",
   "plans.perSeat": "Sell per seat",
-  "plans.perSeatHintSaas": "Buyers choose how many people the license is for, and pay for each one.",
+  "plans.perSeatHintSaas": "Buyers choose a seat count and pay per seat.",
   "plans.perSeatHintHybrid":
-    "Buyers choose how many people the license is for and pay for each one; devices are per seat and shared by everyone on the license.",
+    "Buyers choose a seat count and pay per seat; devices are counted per seat and shared by all members.",
   "plans.perSeatHintDesktop":
-    "Buyers choose a quantity and pay for each one; devices (or floating sessions) are multiplied by it.",
-  "plans.perSeatLocked": "Set when the plan is created. To sell the other way, create a new plan.",
+    "Buyers choose a seat count and pay per seat; devices (or floating sessions) scale with it.",
+  "plans.perSeatLocked": "Set when the plan is created and can't be changed. Create a new plan to sell another way.",
   "plans.perSeatLockedError":
-    "Whether a plan is sold per seat is set when it is created and can't be changed. Create a new plan instead.",
+    "Per-seat selling is fixed when a plan is created and can't be changed. Create a new plan.",
   "plans.quantityRangeInvalid":
     "Minimum seats must be at least 1, and no more than maximum seats, which can be at most {max}.",
   "plans.minQuantity": "Minimum seats",
@@ -172,7 +172,7 @@ const en = {
   "plans.perSeatValue": "{count} per seat",
   "plans.seatsLowerTitle": "Lower the seat limit?",
   "plans.seatsLowerConfirm":
-    "{count} license(s) on this plan already hold more than {max} people. On those, the members who joined last are paused, their keys unusable until a seat is free, and nobody new can be invited. The change applies to every license on the plan at once; to change only what new customers get, create a new plan instead.",
+    "{count} licenses on this plan exceed the new {max}-person limit. Most recently added members will be paused and cannot use their keys or invite members until seats free up. This applies to all licenses immediately; create a new plan to affect new customers only.",
   "plans.licenseModel": "License Model",
   "plans.modelStandard": "Standard",
   "plans.modelFloating": "Floating (concurrent)",
@@ -251,7 +251,7 @@ const en = {
   "plans.addEntitlement": "Add Entitlement",
   "plans.deleteEntitlementTitle": "Delete {feature}?",
   "plans.deleteEntitlementDesc":
-    "This removes the entitlement from this plan immediately. Existing licenses lose access to the feature.",
+    "This removes the entitlement from the plan immediately. Licenses on the plan lose access to the feature.",
   "plans.stripeMeterEventName": "Stripe meter event name (optional)",
   "plans.stripeMeterEventNameHelp":
     "Must match the event_name on your Stripe meter; each usage call sends one meter event.",
@@ -934,11 +934,11 @@ const en = {
   "settings.templateSaved": "Template saved.",
   "settings.templateReset": "Template reset to default.",
   "settings.templateDesc":
-    "Customize email templates. Use Go template syntax: {{.Product}}, {{.Plan}}, {{.LicenseKey}}, etc.",
+    "Customize email templates with Go template syntax. Each template lists its available variables.",
   "settings.templateFallbackNoteExpired":
-    "This email also goes to customers whose trial moves to its plan's fallback plan. A customized copy should name that plan with {{.FallbackPlan}}, which is empty when the trial simply expires (as in the preview).",
+    "Customers moving to a fallback plan also receive this email; include {{.FallbackPlan}} in custom templates. It is empty when a trial simply expires.",
   "settings.templateFallbackNoteExpiring":
-    "For a trial whose plan names a fallback plan, this reminder should say where it moves, with {{.FallbackPlan}} (empty otherwise, as in the preview).",
+    "If a trial has a fallback plan, include {{.FallbackPlan}} in the custom template; it is empty otherwise.",
   "settings.templatePreviewApprox":
     "This preview follows simple {{if .Field}} conditions only; parts of this template are shown approximately. The email as sent may differ.",
   "settings.templatePreview": "Preview",

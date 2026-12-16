@@ -158,14 +158,15 @@ const pl = {
   "plans.maxSeats": "Maksymalna liczba miejsc",
   "plans.maxSeatsHint": "Maksymalna liczba osób, łącznie z właścicielem; 0 oznacza brak limitu.",
   "plans.perSeat": "Sprzedaż za miejsce",
-  "plans.perSeatHintSaas": "Kupujący wybierają, dla ilu osób jest licencja, i płacą za każdą z nich.",
+  "plans.perSeatHintSaas": "Kupujący wybierają liczbę miejsc i płacą za każde miejsce.",
   "plans.perSeatHintHybrid":
-    "Kupujący wybierają, dla ilu osób jest licencja, i płacą za każdą z nich; urządzenia są liczone na miejsce i wspólne dla wszystkich osób na licencji.",
+    "Kupujący wybierają liczbę miejsc i płacą za każde miejsce; urządzenia są liczone na miejsce i wspólne dla wszystkich członków.",
   "plans.perSeatHintDesktop":
-    "Kupujący wybierają liczbę i płacą za każdą jednostkę; urządzenia (lub sesje współbieżne) są przez nią mnożone.",
-  "plans.perSeatLocked": "Ustawiane przy tworzeniu planu. Aby sprzedawać inaczej, utwórz nowy plan.",
+    "Kupujący wybierają liczbę miejsc i płacą za każde miejsce; liczba urządzeń (lub sesji współbieżnych) rośnie wraz z nią.",
+  "plans.perSeatLocked":
+    "Ustawiane przy tworzeniu planu i nie można tego zmienić; aby sprzedawać inaczej, utwórz nowy plan.",
   "plans.perSeatLockedError":
-    "Sposobu sprzedaży za miejsce ustawia się przy tworzeniu planu i nie można go później zmienić. Utwórz nowy plan.",
+    "Sprzedaż za miejsce jest ustalana przy tworzeniu planu i nie można jej zmienić. Utwórz nowy plan.",
   "plans.quantityRangeInvalid":
     "Minimalna liczba miejsc musi być co najmniej 1 i nie większa niż maksymalna, która może wynosić maksymalnie {max}.",
   "plans.minQuantity": "Minimalna liczba miejsc",
@@ -176,7 +177,7 @@ const pl = {
   "plans.perSeatValue": "{count} za miejsce",
   "plans.seatsLowerTitle": "Zmniejszyć limit miejsc?",
   "plans.seatsLowerConfirm":
-    "{count} licencja(e) na tym planie ma już więcej osób niż {max}. W nich członkowie, którzy przystąpili ostatni, zostaną wstrzymani — ich klucze będą bezużyteczne do zwolnienia miejsca, a nikogo nowego nie będzie można zaprosić. Zmiana dotyczy jednocześnie wszystkich licencji na tym planie; aby zmienić tylko to, co otrzymują nowi klienci, utwórz nowy plan.",
+    "{count} licencji w tym planie przekracza nowy limit {max} osób. Ostatnio dodani członkowie zostaną wstrzymani i nie będą mogli używać kluczy ani zapraszać nowych osób, dopóki nie zwolnią się miejsca. Zmiana od razu obejmuje wszystkie licencje; utwórz nowy plan, aby zmienić tylko warunki dla nowych klientów.",
   "plans.licenseModel": "Model licencji",
   "plans.modelStandard": "Standardowa",
   "plans.modelFloating": "Pływająca (współbieżna)",
@@ -260,7 +261,7 @@ const pl = {
   "plans.addEntitlement": "Dodaj uprawnienie",
   "plans.deleteEntitlementTitle": "Usunąć {feature}?",
   "plans.deleteEntitlementDesc":
-    "To natychmiast usuwa uprawnienie z tego planu. Istniejące licencje tracą dostęp do tej funkcji.",
+    "To natychmiast usuwa uprawnienie z planu. Licencje na tym planie tracą dostęp do tej funkcji.",
   "plans.stripeMeterEventName": "Nazwa zdarzenia licznika Stripe (opcjonalnie)",
   "plans.stripeMeterEventNameHelp":
     "Musi odpowiadać event_name licznika Stripe; każde wywołanie użycia wysyła jedno zdarzenie licznika.",
@@ -958,12 +959,11 @@ const pl = {
     "Twój zmodyfikowany HTML i temat zostaną zastąpione wbudowanymi wartościami domyślnymi. Tej operacji nie można odwrócić — najpierw skopiuj gdzie indziej aktualny HTML i temat, jeśli mogą być jeszcze potrzebne.",
   "settings.templateSaved": "Szablon zapisany.",
   "settings.templateReset": "Szablon przywrócony do domyślnego.",
-  "settings.templateDesc":
-    "Dostosuj szablony e-maili. Użyj składni szablonów Go: {{.Product}}, {{.Plan}}, {{.LicenseKey}} itd.",
+  "settings.templateDesc": "Dostosuj szablony e-maili za pomocą składni Go. Każdy szablon wymienia dostępne zmienne.",
   "settings.templateFallbackNoteExpired":
-    "Ten e-mail trafia też do klientów, których okres próbny przechodzi na plan zapasowy. Zmodyfikowana wersja powinna podać ten plan za pomocą {{.FallbackPlan}}, które jest puste, gdy okres próbny po prostu wygasa (jak w podglądzie).",
+    "Klienci przechodzący na plan zapasowy również otrzymują ten e-mail; dodaj {{.FallbackPlan}} do własnego szablonu. Gdy okres próbny po prostu wygasa, zmienna jest pusta.",
   "settings.templateFallbackNoteExpiring":
-    "Dla okresu próbnego, którego plan wskazuje plan zapasowy, to przypomnienie powinno podać, dokąd przechodzi, za pomocą {{.FallbackPlan}} (w innym przypadku puste, jak w podglądzie).",
+    "Jeśli okres próbny ma plan zapasowy, dodaj {{.FallbackPlan}} do własnego szablonu; w innym przypadku zmienna jest pusta.",
   "settings.templatePreviewApprox":
     "Ten podgląd obsługuje tylko proste warunki {{if .Field}}; część tego szablonu jest wyświetlana w przybliżeniu. Wysłany e-mail może się różnić.",
   "settings.templatePreview": "Podgląd",
