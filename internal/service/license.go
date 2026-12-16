@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tabloy/keygate/internal/branding"
+	"github.com/tabloy/keygate/internal/emergency"
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/middleware"
 	"github.com/tabloy/keygate/internal/model"
@@ -43,6 +44,8 @@ type LicenseService struct {
 	email *EmailService
 	// risk is the additive IP/device risk center; nil keeps legacy behavior.
 	risk *RiskService
+	// emergency is the independent time-bounded operation pause plane.
+	emergency *EmergencyService
 }
 
 func NewLicenseService(s *store.Store, signingKey licenseSigningKey, logger *slog.Logger, failures FailureTracker, webhook *WebhookService) *LicenseService {
@@ -55,6 +58,9 @@ func (s *LicenseService) SetEmail(e *EmailService) { s.email = e }
 // SetRisk attaches the additive risk center. A nil service leaves all
 // existing hard IP and seat policies unchanged.
 func (s *LicenseService) SetRisk(r *RiskService) { s.risk = r }
+
+// SetEmergency attaches the independent emergency-switch control plane.
+func (s *LicenseService) SetEmergency(e *EmergencyService) { s.emergency = e }
 
 // SigningPublicKey returns the ed25519 public key that pairs with
 // the service's signing key. Exposed so handlers can serve it on
@@ -147,6 +153,11 @@ func (s *LicenseService) Activate(ctx context.Context, in ActivateInput) (*Activ
 	}
 
 	if lic.UsesDeviceSeats() {
+		if s.emergency != nil {
+			if blocked, retryAfter := s.emergency.Active(emergency.OperationSeatClaim); blocked {
+				return nil, emergencyPausedError(retryAfter)
+			}
+		}
 		if s.risk != nil {
 			exists, err := s.store.DeviceSeatExistsForIdentifier(ctx, lic.ID, in.Identifier)
 			if err == nil && !exists {

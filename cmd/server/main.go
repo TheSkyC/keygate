@@ -28,6 +28,7 @@ import (
 	"github.com/tabloy/keygate/internal/branding"
 	"github.com/tabloy/keygate/internal/config"
 	"github.com/tabloy/keygate/internal/crypto"
+	"github.com/tabloy/keygate/internal/emergency"
 	"github.com/tabloy/keygate/internal/handler"
 	"github.com/tabloy/keygate/internal/license"
 	"github.com/tabloy/keygate/internal/middleware"
@@ -285,6 +286,7 @@ func main() {
 		logger.Warn("invalid RISK_POLICY_REFRESH_INTERVAL, using 5s", "value", cfg.RiskPolicyRefreshInterval)
 		riskRefresh = 5 * time.Second
 	}
+	emergencySvc := service.NewEmergencyService(db, logger)
 	riskSvc := service.NewRiskService(service.RiskServiceConfig{
 		Store: db, Webhook: webhookSvc, Logger: logger,
 		Enabled: cfg.RiskCenterEnabled, DefaultMode: cfg.RiskDefaultMode,
@@ -311,6 +313,7 @@ func main() {
 	entitlementSvc := service.NewEntitlementService(db, logger)
 	floatingSvc := service.NewFloatingService(db, logger, bf)
 	licenseSvc.SetRisk(riskSvc)
+	licenseSvc.SetEmergency(emergencySvc)
 	usageSvc.SetRisk(riskSvc)
 	entitlementSvc.SetRisk(riskSvc)
 	floatingSvc.SetRisk(riskSvc)
@@ -501,7 +504,7 @@ func main() {
 	entitlementH := handler.NewEntitlementHandler(entitlementSvc)
 	floatingH := handler.NewFloatingHandler(floatingSvc)
 	webhookAdminH := handler.NewWebhookAdminHandler(db, webhookSvc)
-	adminRiskH := &handler.AdminRiskHandler{Store: db, Risk: riskSvc}
+	adminRiskH := &handler.AdminRiskHandler{Store: db, Risk: riskSvc, Emergency: emergencySvc}
 	systemH := handler.NewSystemHandler(db)
 	releaseAdminH := handler.NewReleaseAdminHandler(releaseSvc, db)
 	releasePublicH := handler.NewReleasePublicHandler(handler.ReleasePublicConfig{
@@ -542,6 +545,7 @@ func main() {
 	go webhookSvc.StartRetryLoop(ctx, webhookRetryInterval)
 
 	riskSvc.Start(ctx)
+	go emergencySvc.Start(ctx)
 
 	go floatingSvc.StartCleanupLoop(ctx, time.Minute)
 
@@ -818,23 +822,44 @@ func main() {
 		// laptop shouldn't be able to silently change the org's
 		// member roster.
 		idem := middleware.Idempotency(db)
-		lic.POST("/activate", idem, licenseH.Activate)
-		lic.POST("/usage", idem, usageH.RecordUsage)
-		lic.POST("/floating/checkout", idem, floatingH.CheckOut)
+		lic.POST("/activate",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationActivate),
+			idem, licenseH.Activate)
+		lic.POST("/usage",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationUsage),
+			idem, usageH.RecordUsage)
+		lic.POST("/floating/checkout",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationFloatingCheckout),
+			idem, floatingH.CheckOut)
 
 		// Read / pure-status endpoints — no idempotency layer needed.
-		lic.POST("/verify", licenseH.Verify)
+		lic.POST("/verify",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationVerify),
+			licenseH.Verify)
+		// Deactivation and floating check-in stay available so a client can
+		// release a seat/session while an operation domain is paused.
 		lic.POST("/deactivate", licenseH.Deactivate)
-		lic.POST("/entitlements", entitlementH.Check)
-		lic.POST("/usage/status", usageH.GetQuotaStatus)
+		lic.POST("/entitlements",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationEntitlement),
+			entitlementH.Check)
+		lic.POST("/usage/status",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationUsage),
+			usageH.GetQuotaStatus)
 		lic.POST("/floating/checkin", floatingH.CheckIn)
-		lic.POST("/floating/heartbeat", floatingH.Heartbeat)
-		lic.POST("/download", releasePublicH.Download)
+		lic.POST("/floating/heartbeat",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationFloatingHeartbeat),
+			floatingH.Heartbeat)
+		lic.POST("/download",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationDownload),
+			releasePublicH.Download)
 	}
 
 	// A keyless app renews its token here at every start, so it gets the
 	// license endpoints' budget (in its own bucket), not a sign-up's.
-	v1.POST("/trial/start", middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute), licenseH.StartTrial)
+	v1.POST("/trial/start",
+		middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute),
+		middleware.EmergencyGuard(emergencySvc, emergency.OperationActivate),
+		licenseH.StartTrial)
 
 	// Public invite preview and acceptance — the token is what was
 	// mailed to the invitee, so no session auth is required (and
@@ -865,10 +890,14 @@ func main() {
 	feedMW := []gin.HandlerFunc{
 		middleware.RateLimitByIPScoped("feed", feedRateLimit, time.Minute),
 	}
-	v1.GET("/releases/:product_slug/feed.xml", append(feedMW, releasePublicH.FeedSparkle)...)
-	v1.GET("/releases/:product_slug/feed.json", append(feedMW, releasePublicH.FeedVelopack)...)
-	v1.GET("/releases/:product_slug/velopack/*path", append(feedMW, releasePublicH.FeedVelopackIndex)...)
-	v1.GET("/releases/:product_slug/upgrade.json", append(feedMW, releasePublicH.FeedTauri)...)
+	feedGuard := middleware.EmergencyGuard(emergencySvc, emergency.OperationFeed)
+	feedHandlers := func(last gin.HandlerFunc) []gin.HandlerFunc {
+		return []gin.HandlerFunc{feedMW[0], feedGuard, last}
+	}
+	v1.GET("/releases/:product_slug/feed.xml", feedHandlers(releasePublicH.FeedSparkle)...)
+	v1.GET("/releases/:product_slug/feed.json", feedHandlers(releasePublicH.FeedVelopack)...)
+	v1.GET("/releases/:product_slug/velopack/*path", feedHandlers(releasePublicH.FeedVelopackIndex)...)
+	v1.GET("/releases/:product_slug/upgrade.json", feedHandlers(releasePublicH.FeedTauri)...)
 
 	// Old /releases/feed.* (no product slug, license-key auth) → 410 Gone
 	// with a migration hint. Pre-launch hard cutover; no live clients.
@@ -940,8 +969,11 @@ func main() {
 	{
 		signup.POST("/:checkout_id/send",
 			middleware.RateLimitByIPScoped("otp_send", cfg.RateLimitOTPSend, time.Hour),
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationSignup),
 			authH.SignupSend)
-		signup.POST("/:checkout_id/verify", authH.SignupVerify)
+		signup.POST("/:checkout_id/verify",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationSignup),
+			authH.SignupVerify)
 	}
 
 	portal := v1.Group("/portal", middleware.SessionAuth(cfg.JWTSecret, db.FindUserIsAdmin))
@@ -1099,8 +1131,12 @@ func main() {
 		// accepted members, team changes for the owner alone.
 		portalLicenseGuard := handler.PortalLicenseGuard(db)
 		portalSeatMutationGuard := handler.PortalSeatOwnerGuard(db)
-		portal.POST("/usage", portalLicenseGuard, usageH.RecordUsageFromPortal)
-		portal.POST("/usage/status", portalLicenseGuard, usageH.GetQuotaStatusFromPortal)
+		portal.POST("/usage",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationUsage),
+			portalLicenseGuard, usageH.RecordUsageFromPortal)
+		portal.POST("/usage/status",
+			middleware.EmergencyGuard(emergencySvc, emergency.OperationUsage),
+			portalLicenseGuard, usageH.GetQuotaStatusFromPortal)
 		portal.POST("/seats", portalLicenseGuard, seatH.ListSeats)
 		portal.POST("/seats/add", portalSeatMutationGuard, seatH.AddSeat)
 		portal.POST("/seats/remove", portalSeatMutationGuard, seatH.RemoveSeat)
@@ -1187,6 +1223,12 @@ func main() {
 	riskCatalog := v1.Group("/admin", riskCatalogMW...)
 	{
 		admin.GET("/stats", adminH.Stats)
+
+		// Emergency switches are an independent, system-admin-only control
+		// plane. They do not participate in risk policy inheritance.
+		admin.GET("/risk/emergency-switches", adminRiskH.ListEmergencySwitches)
+		admin.POST("/risk/emergency-switches", adminRiskH.ActivateEmergencySwitch)
+		admin.POST("/risk/emergency-switches/:id/revoke", adminRiskH.RevokeEmergencySwitch)
 
 		admin.GET("/products", adminH.ListProducts)
 		admin.GET("/products/:id", adminH.GetProduct)

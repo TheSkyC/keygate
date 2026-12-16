@@ -30,8 +30,9 @@ const (
 // It intentionally has no portal-facing methods: risk scores, rule
 // names and internal evidence never leave this handler.
 type AdminRiskHandler struct {
-	Store *store.Store
-	Risk  *service.RiskService
+	Store     *store.Store
+	Risk      *service.RiskService
+	Emergency *service.EmergencyService
 }
 
 func riskText(value string, maxRunes int) (string, bool) {
