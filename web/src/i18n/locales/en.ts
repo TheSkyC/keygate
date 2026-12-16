@@ -349,8 +349,7 @@ const en = {
   "licenses.quantityStripe": "set by the Stripe subscription",
   "licenses.issueDesc": "Manually create a license for a user.",
   "licenses.emailOptional": "Email (optional)",
-  "licenses.emailOptionalHint":
-    "Leave empty to skip delivery emails and customer portal linking. The license can still be activated and verified.",
+  "licenses.emailOptionalHint": "Leave empty to skip delivery emails and customer portal linking.",
   "licenses.invalidEmail": "Enter a valid email address, for example customer@example.com.",
   "licenses.quantityHint": "Create 1–500 licenses in one atomic batch. Fixed keys can only be used one at a time.",
   "licenses.keyMode": "Key source",
@@ -373,7 +372,7 @@ const en = {
   "licenses.templateNeedsVariation": "A multi-key template needs {random}, {seq}, or {batch} so each key is unique.",
   "licenses.emailDomain": "Random email domain (optional)",
   "licenses.emailDomainHint":
-    "Optional. Leave empty to create licenses without an email. If set, batch licenses use generated addresses such as kg-abc123@domain; no email is sent.",
+    "Leave empty for no email; when set, generated placeholder addresses are used and no email is sent.",
   "licenses.invalidEmailDomain": "Enter a valid email domain, for example example.com.",
   "licenses.batchIssue": "Create batch",
   "licenses.batchCreated": "Batch created",
@@ -437,9 +436,9 @@ const en = {
   "licenses.accepted": "Accepted",
   "licenses.deviceSeats": "Device Seats",
   "licenses.deviceSeatsHint":
-    "Each device fingerprint holds one seat with its own term. Expired and revoked seats stay consumed, so a license can activate at most its device limit.",
+    "Each device fingerprint holds one seat with its own term; expired and revoked seats still count toward the limit.",
   "licenses.deviceSeatsOfflineNote":
-    "Deadline changes and revocations take effect on the next online verification or token issuance. Tokens already issued remain valid until they expire.",
+    "Changes take effect on the next online verification or token issuance; offline tokens already issued remain valid until they expire.",
   "licenses.deviceSeatsSummaryCapacity": "Total seats",
   "licenses.deviceSeatsSummaryConsumed": "Consumed",
   "licenses.deviceSeatsSummaryAvailable": "Available",
@@ -470,29 +469,27 @@ const en = {
   "licenses.deviceSeatsExtendOneHour": "+1 hour",
   "licenses.deviceSeatsExtendOneDay": "+1 day",
   "licenses.deviceSeatsExtendTwoDays": "+2 days",
-  "licenses.deviceSeatsExtendHint":
-    "Extensions start from the current deadline, or from now if the seat has already expired.",
+  "licenses.deviceSeatsExtendHint": "Extends from the current deadline, or from now if the seat has already expired.",
   "licenses.deviceSeatsExtended": "Device seat extended",
   "licenses.deviceSeatsRevokeTitle": "Revoke seat {seat}?",
   "licenses.deviceSeatsRevokeDesc":
-    "This device will no longer activate or verify, but the seat still counts toward the device limit and can be restored later.",
+    "The device will no longer activate or verify; its seat still counts toward the limit and can be restored later.",
   "licenses.deviceSeatsRevoked": "Device seat revoked",
   "licenses.deviceSeatsRestore": "Restore",
   "licenses.deviceSeatsRestored": "Device seat restored",
   "licenses.deviceSeatsRestoreHint":
-    "Restoring clears the revocation only. If the deadline has already passed, extend the seat or set a new deadline to make it usable again.",
+    "Restoring does not extend an expired seat; set a new deadline or extend it to use it again.",
   "licenses.deviceSeatsGone": "This device seat no longer exists on this license.",
   // License IP policy and usage
   "licenses.ipPolicy": "IP Policy",
   "licenses.ipActivity": "IP Usage",
-  "licenses.ipPolicyHint":
-    "Control which IP addresses may use this license and whether one IP can claim more than one device seat. These settings are visible only to administrators.",
+  "licenses.ipPolicyHint": "Control which IPs may use this license and how many device seats one IP can claim.",
   "licenses.ipWhitelist": "IP allowlist",
   "licenses.ipWhitelistDesc":
-    "When enabled, public SDK requests must come from a listed address or CIDR. Deactivation and floating check-in are exempt so customers can always release devices.",
+    "When enabled, public SDK requests must come from a listed IP or CIDR; deactivation and floating check-in remain exempt.",
   "licenses.ipAllowlist": "Allowed IPs and CIDRs",
-  "licenses.ipAllowlistHint":
-    "IPv4 and IPv6 addresses are normalized to /32 or /128; CIDR ranges are supported. Changes take effect immediately and are audited.",
+  "licenses.ipAllowlistHint": "Supports IPv4, IPv6, and CIDR; changes take effect immediately and are audited.",
+  "licenses.ipAllowlistDetails": "A single IP address is normalized to /32 (IPv4) or /128 (IPv6).",
   "licenses.ipAllowlistPlaceholder": "203.0.113.0/24 or 2001:db8::1",
   "licenses.ipAllowlistNotePlaceholder": "Note (optional), e.g. Office egress",
   "licenses.ipAllowlistNote": "Note",
@@ -511,26 +508,24 @@ const en = {
   "licenses.ipAllowlistRemoved": "Allowlist entry removed",
   "licenses.ipPolicyUpdated": "IP policy updated",
   "licenses.ipPolicyRealtimeNote":
-    "Changes apply immediately to new public SDK requests. Existing seats and sessions are not removed.",
+    "Changes apply immediately to new requests; existing seats and sessions are unaffected.",
   "licenses.deviceSeatIPLimit": "One device seat per IP",
   "licenses.deviceSeatIPLimitDesc":
-    "When enabled, a new device seat is refused if this license already has a non-revoked seat claimed from the same IP. Repeat activations and verifications of an existing seat are unaffected.",
+    "When enabled, a new seat is refused if an unrevoked seat already exists for the same IP; existing seats can still activate and verify.",
   "licenses.deviceSeatIPLimitReality":
-    "Only new seat claims are checked. Devices behind the same NAT or office egress may be blocked, and expired seats keep occupying their IP until revoked.",
+    "Only new seat claims are checked; shared NAT can cause false positives, and expired seats keep occupying their IP until revoked.",
   "licenses.deviceSeatIPConflictsBadge": "Duplicate-IP groups: {count}",
   "licenses.deviceSeatsMissingClaimIPBadge": "Missing claim IP seats: {count}",
   "licenses.deviceSeatIPConflictWarning":
-    "Historical duplicate-IP seats are kept as-is. While this switch is on, new seats cannot claim those IPs until a conflicting seat is revoked.",
-  "licenses.deviceSeatIPMissingWarning":
-    "Non-revoked seats without a recorded claim IP cannot participate in the IP check. Historical data is shown as missing.",
+    "Historical duplicate-IP seats are not revoked automatically; revoke the conflicting seat before that IP can claim a new one.",
+  "licenses.deviceSeatIPMissingWarning": "Unrevoked seats without a recorded claim IP are not checked.",
   "licenses.deviceSeatIPNotApplicable":
     "This license is not on the device-seat activation scope, so the per-IP device seat limit does not apply.",
   "licenses.deviceSeatsClaimIP": "Claim IP",
   "licenses.deviceSeatsLastIP": "Last IP",
   "licenses.deviceSeatsLastSeen": "Last seen",
   "licenses.deviceSeatsMissingClaimIP": "Historical data missing",
-  "licenses.ipActivityHint":
-    "Administrator-only view of IP addresses that used this license, including allowlist and device-seat policy blocks.",
+  "licenses.ipActivityHint": "IP usage, including allowlist and device-seat restriction denials.",
   "licenses.ipActivitySummary": "IP summary",
   "licenses.ipActivityEmpty": "No IP activity has been recorded for this license.",
   "licenses.ipActivityIp": "IP",
@@ -541,7 +536,7 @@ const en = {
   "licenses.ipActivityLastActivity": "Last activity",
   "licenses.ipActivityViewEvents": "Events",
   "licenses.ipActivityEvents": "Event details",
-  "licenses.ipActivityFilterHint": "Filter sampled events by IP, action, outcome, or time range.",
+  "licenses.ipActivityFilterHint": "Filter by IP, action, outcome, or time.",
   "licenses.ipActivityFilterIp": "IP",
   "licenses.ipActivityFilterAction": "Action",
   "licenses.ipActivityFilterOutcome": "Outcome",

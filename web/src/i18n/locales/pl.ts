@@ -364,7 +364,7 @@ const pl = {
   "licenses.issueDesc": "Ręcznie utwórz licencję dla użytkownika.",
   "licenses.emailOptional": "E-mail (opcjonalnie)",
   "licenses.emailOptionalHint":
-    "Pozostaw puste, aby nie wysyłać wiadomości e-mail i nie łączyć licencji z kontem portalu klienta. Licencję nadal można aktywować i weryfikować.",
+    "Pozostaw puste, aby nie wysyłać wiadomości e-mail i nie łączyć licencji z portalem klienta.",
   "licenses.invalidEmail": "Podaj prawidłowy adres e-mail, np. customer@example.com.",
   "licenses.quantityHint":
     "Utwórz od 1 do 500 licencji w jednej operacji atomowej. Stały klucz można utworzyć tylko pojedynczo.",
@@ -391,7 +391,7 @@ const pl = {
     "Szablon wielu kluczy musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
   "licenses.emailDomain": "Domena losowego e-maila (opcjonalnie)",
   "licenses.emailDomainHint":
-    "Opcjonalnie. Pozostaw puste, aby utworzyć licencje bez adresu e-mail. Po podaniu domeny partie używają generowanych adresów, np. kg-abc123@domain; żaden e-mail nie jest wysyłany.",
+    "Pozostaw puste, aby nie podawać adresu e-mail; po podaniu domeny używane są generowane adresy zastępcze i żaden e-mail nie jest wysyłany.",
   "licenses.invalidEmailDomain": "Podaj prawidłową domenę e-mail, np. example.com.",
   "licenses.batchIssue": "Utwórz partię",
   "licenses.batchCreated": "Partia utworzona",
@@ -456,9 +456,9 @@ const pl = {
   "licenses.accepted": "Przyjęto",
   "licenses.deviceSeats": "Miejsca urządzeń",
   "licenses.deviceSeatsHint":
-    "Każdy odcisk urządzenia zajmuje jedno miejsce z własnym terminem. Wygasłe i unieważnione miejsca pozostają zajęte, więc licencja może aktywować nie więcej urządzeń niż wynosi limit.",
+    "Każdy odcisk urządzenia zajmuje jedno miejsce z własnym terminem; wygasłe i unieważnione miejsca nadal liczą się do limitu.",
   "licenses.deviceSeatsOfflineNote":
-    "Zmiany terminu i unieważnienia działają przy następnej weryfikacji online lub wydaniu tokenu. Już wydane tokeny offline pozostają ważne do wygaśnięcia.",
+    "Zmiany działają przy następnej weryfikacji online lub wydaniu tokenu; już wydane tokeny offline pozostają ważne do wygaśnięcia.",
   "licenses.deviceSeatsSummaryCapacity": "Łączna liczba miejsc",
   "licenses.deviceSeatsSummaryConsumed": "Zajęte",
   "licenses.deviceSeatsSummaryAvailable": "Wolne",
@@ -489,29 +489,29 @@ const pl = {
   "licenses.deviceSeatsExtendOneHour": "+1 godz.",
   "licenses.deviceSeatsExtendOneDay": "+1 dzień",
   "licenses.deviceSeatsExtendTwoDays": "+2 dni",
-  "licenses.deviceSeatsExtendHint":
-    "Przedłużenie liczy się od bieżącego terminu lub od teraz, jeśli miejsce już wygasło.",
+  "licenses.deviceSeatsExtendHint": "Przedłuża od bieżącego terminu lub od teraz, jeśli miejsce już wygasło.",
   "licenses.deviceSeatsExtended": "Miejsce urządzenia przedłużone",
   "licenses.deviceSeatsRevokeTitle": "Unieważnić miejsce {seat}?",
   "licenses.deviceSeatsRevokeDesc":
-    "To urządzenie nie będzie już mogło aktywować ani weryfikować, ale miejsce nadal liczy się do limitu urządzeń i można je później przywrócić.",
+    "Urządzenie nie będzie już mogło aktywować ani weryfikować; miejsce nadal liczy się do limitu i można je później przywrócić.",
   "licenses.deviceSeatsRevoked": "Miejsce urządzenia unieważnione",
   "licenses.deviceSeatsRestore": "Przywróć",
   "licenses.deviceSeatsRestored": "Miejsce urządzenia przywrócone",
   "licenses.deviceSeatsRestoreHint":
-    "Przywrócenie usuwa tylko unieważnienie. Jeśli termin już minął, przedłuż miejsce lub ustaw nowy termin, aby znów było aktywne.",
+    "Przywrócenie nie przedłuża wygasłego miejsca; ustaw nowy termin lub przedłuż je, aby znów było aktywne.",
   "licenses.deviceSeatsGone": "To miejsce urządzenia nie istnieje już na tej licencji.",
   // License IP policy and usage
   "licenses.ipPolicy": "Polityka IP",
   "licenses.ipActivity": "Użycie IP",
   "licenses.ipPolicyHint":
-    "Kontroluj, które adresy IP mogą używać tej licencji i ile miejsc urządzeń może zająć jeden IP. Ustawienia widzi tylko administrator.",
+    "Kontroluj, które adresy IP mogą używać tej licencji i ile miejsc urządzeń może zająć jeden IP.",
   "licenses.ipWhitelist": "Biała lista IP",
   "licenses.ipWhitelistDesc":
-    "Po włączeniu żądania publicznego SDK muszą pochodzić z wymienionego adresu lub CIDR. Dezaktywacja i zwolnienie sesji pływającej są wyjątkami, aby klient zawsze mógł zwolnić urządzenie.",
+    "Po włączeniu żądania publicznego SDK muszą pochodzić z wymienionego IP lub CIDR; dezaktywacja i zwolnienie sesji pływającej pozostają bez ograniczeń.",
   "licenses.ipAllowlist": "Dozwolone IP i CIDR",
   "licenses.ipAllowlistHint":
-    "Obsługiwane są adresy IPv4 i IPv6 oraz zakresy CIDR; pojedyncze adresy są normalizowane do /32 lub /128. Zmiany działają natychmiast i trafiają do dziennika.",
+    "Obsługuje IPv4, IPv6 i CIDR; zmiany działają natychmiast i trafiają do dziennika audytu.",
+  "licenses.ipAllowlistDetails": "Pojedynczy adres IP jest normalizowany do /32 (IPv4) lub /128 (IPv6).",
   "licenses.ipAllowlistPlaceholder": "203.0.113.0/24 lub 2001:db8::1",
   "licenses.ipAllowlistNotePlaceholder": "Notatka (opcjonalnie), np. wyjście biurowe",
   "licenses.ipAllowlistNote": "Notatka",
@@ -530,26 +530,24 @@ const pl = {
   "licenses.ipAllowlistRemoved": "Usunięto wpis z białej listy",
   "licenses.ipPolicyUpdated": "Polityka IP zaktualizowana",
   "licenses.ipPolicyRealtimeNote":
-    "Zmiany działają natychmiast dla nowych żądań publicznego SDK. Istniejące miejsca i sesje nie są usuwane.",
+    "Zmiany działają natychmiast dla nowych żądań; istniejące miejsca i sesje pozostają bez zmian.",
   "licenses.deviceSeatIPLimit": "Jedno miejsce urządzenia na IP",
   "licenses.deviceSeatIPLimitDesc":
-    "Po włączeniu nowe miejsce urządzenia zostanie odrzucone, jeśli ta licencja ma już nieunieważnione miejsce zajęte z tego samego IP. Ponowna aktywacja i weryfikacja istniejącego miejsca są bez zmian.",
+    "Po włączeniu nowe miejsce jest odrzucane, jeśli istnieje już nieunieważnione miejsce z tego samego IP; istniejące miejsca nadal mogą się aktywować i weryfikować.",
   "licenses.deviceSeatIPLimitReality":
-    "Sprawdzane jest tylko zajmowanie nowych miejsc. Urządzenia za tym samym NAT lub wyjściem biurowym mogą zostać zablokowane, a wygasłe miejsca nadal zajmują IP do unieważnienia.",
+    "Sprawdzane jest tylko zajmowanie nowych miejsc; wspólny NAT może powodować błędne blokady, a wygasłe miejsca nadal zajmują IP do unieważnienia.",
   "licenses.deviceSeatIPConflictsBadge": "Grupy zduplikowanych IP: {count}",
   "licenses.deviceSeatsMissingClaimIPBadge": "Miejsca bez IP zajęcia: {count}",
   "licenses.deviceSeatIPConflictWarning":
-    "Historyczne miejsca ze zduplikowanym IP zostają bez zmian. Gdy przełącznik jest włączony, nowe miejsca nie mogą zająć tych IP, dopóki konfliktowe miejsce nie zostanie unieważnione.",
-  "licenses.deviceSeatIPMissingWarning":
-    "Nieunieważnione miejsca bez zapisanego IP zajęcia nie biorą udziału w sprawdzaniu IP. Historia jest oznaczona jako brakująca.",
+    "Historyczne miejsca ze zduplikowanym IP nie są automatycznie unieważniane; przed zajęciem nowego miejsca z tego IP trzeba unieważnić konfliktowe miejsce.",
+  "licenses.deviceSeatIPMissingWarning": "Nieunieważnione miejsca bez zapisanego IP zajęcia nie są sprawdzane.",
   "licenses.deviceSeatIPNotApplicable":
     "Ta licencja nie korzysta z zakresu aktywacji opartego na miejscach urządzeń, więc limit jednego miejsca na IP nie ma zastosowania.",
   "licenses.deviceSeatsClaimIP": "IP zajęcia",
   "licenses.deviceSeatsLastIP": "Ostatnie IP",
   "licenses.deviceSeatsLastSeen": "Ostatnio widziane",
   "licenses.deviceSeatsMissingClaimIP": "Brak danych historycznych",
-  "licenses.ipActivityHint":
-    "Widok tylko dla administratora: adresy IP używające tej licencji, w tym blokady białej listy i limitu miejsca na IP.",
+  "licenses.ipActivityHint": "Użycie adresów IP, w tym odrzucenia przez listę dozwolonych i limit miejsca urządzenia.",
   "licenses.ipActivitySummary": "Podsumowanie IP",
   "licenses.ipActivityEmpty": "Nie zapisano jeszcze aktywności IP dla tej licencji.",
   "licenses.ipActivityIp": "IP",
@@ -560,7 +558,7 @@ const pl = {
   "licenses.ipActivityLastActivity": "Ostatnia aktywność",
   "licenses.ipActivityViewEvents": "Zdarzenia",
   "licenses.ipActivityEvents": "Szczegóły zdarzeń",
-  "licenses.ipActivityFilterHint": "Filtruj próbkowane zdarzenia po IP, akcji, wyniku lub zakresie czasu.",
+  "licenses.ipActivityFilterHint": "Filtruj po IP, akcji, wyniku lub czasie.",
   "licenses.ipActivityFilterIp": "IP",
   "licenses.ipActivityFilterAction": "Akcja",
   "licenses.ipActivityFilterOutcome": "Wynik",

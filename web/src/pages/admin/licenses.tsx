@@ -22,6 +22,7 @@ import {
 import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { CopyableId } from "@/components/copyable-id"
+import { HelpTip } from "@/components/help-tip"
 import { PlanSelect } from "@/components/plan-select"
 import { ProductSelect } from "@/components/product-select"
 import { showToast } from "@/components/toast"
@@ -2705,7 +2706,10 @@ function LicenseIPTab({ licenseId, deviceSeatScope }: { licenseId: string; devic
 
           <div className="space-y-2">
             <div className="space-y-1">
-              <p className="text-sm font-medium">{t("licenses.ipAllowlist")}</p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-sm font-medium">{t("licenses.ipAllowlist")}</p>
+                <HelpTip text={t("licenses.ipAllowlistDetails")} />
+              </div>
               <p className="text-xs text-muted-foreground">{t("licenses.ipAllowlistHint")}</p>
             </div>
             <form
@@ -2805,16 +2809,22 @@ function LicenseIPTab({ licenseId, deviceSeatScope }: { licenseId: string; devic
               <p>{t("licenses.ipPolicyRealtimeNote")}</p>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="secondary">
-                {t("licenses.deviceSeatIPConflictsBadge", { count: policy.device_seat_ip_conflicts })}
-              </Badge>
-              <Badge variant="secondary">
-                {t("licenses.deviceSeatsMissingClaimIPBadge", {
-                  count: policy.device_seats_missing_claim_ip,
-                })}
-              </Badge>
-            </div>
+            {(policy.device_seat_ip_conflicts > 0 || policy.device_seats_missing_claim_ip > 0) && (
+              <div className="flex flex-wrap gap-2">
+                {policy.device_seat_ip_conflicts > 0 && (
+                  <Badge variant="secondary">
+                    {t("licenses.deviceSeatIPConflictsBadge", { count: policy.device_seat_ip_conflicts })}
+                  </Badge>
+                )}
+                {policy.device_seats_missing_claim_ip > 0 && (
+                  <Badge variant="secondary">
+                    {t("licenses.deviceSeatsMissingClaimIPBadge", {
+                      count: policy.device_seats_missing_claim_ip,
+                    })}
+                  </Badge>
+                )}
+              </div>
+            )}
 
             {policy.device_seat_ip_conflicts > 0 && (
               <p className="text-xs text-amber-700 dark:text-amber-400">{t("licenses.deviceSeatIPConflictWarning")}</p>
@@ -3370,6 +3380,8 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
         ))}
       </div>
 
+      {summary.revoked > 0 && <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsRestoreHint")}</p>}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <fieldset className="m-0 flex min-w-0 flex-wrap gap-1.5 border-0 p-0" aria-label={t("licenses.deviceSeats")}>
           {DEVICE_SEAT_FILTERS.map((value) => (
@@ -3385,7 +3397,6 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
             </Button>
           ))}
         </fieldset>
-        <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsExtendHint")}</p>
       </div>
 
       {seats.length === 0 ? (
@@ -3452,6 +3463,7 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
                       >
                         {t("licenses.deviceSeatsExtendTwoDays")}
                       </Button>
+                      <HelpTip text={t("licenses.deviceSeatsExtendHint")} />
                       {seat.status === "revoked" ? (
                         <Button
                           type="button"
@@ -3551,9 +3563,6 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
         />
       )}
 
-      <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsRestoreHint")}</p>
-      <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsOfflineNote")}</p>
-
       <Dialog
         open={!!deadlineSeat}
         onOpenChange={(open) => {
@@ -3569,6 +3578,7 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
             </DialogTitle>
             <DialogDescription>{t("licenses.deviceSeatsSetDeadlineDesc")}</DialogDescription>
           </DialogHeader>
+          <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsOfflineNote")}</p>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="device-seat-deadline">{t("licenses.deviceSeatsDeadline")}</Label>
@@ -3627,6 +3637,7 @@ function DeviceSeatsTab({ licenseId }: { licenseId: string }) {
             </AlertDialogTitle>
             <AlertDialogDescription>{t("licenses.deviceSeatsRevokeDesc")}</AlertDialogDescription>
           </AlertDialogHeader>
+          <p className="text-xs text-muted-foreground">{t("licenses.deviceSeatsOfflineNote")}</p>
           <div className="flex justify-end gap-2">
             <AlertDialogCancel disabled={revokeMut.isPending}>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
