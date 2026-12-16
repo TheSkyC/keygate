@@ -5480,10 +5480,9 @@ func (h *AdminHandler) ListTeamMembers(c *gin.Context) {
 	listOK(c, "members", admins, total, page)
 }
 
-// InviteTeamMember sets a user's team role to admin or owner, creating a
-// plain placeholder user first for an address not seen yet. Every grant,
-// and demoting an owner to admin, runs through SetRoleAtomic. Only owners
-// can invite.
+// InviteTeamMember grants a full admin/owner role or a delegated risk
+// role, creating a plain placeholder user first for an unseen address.
+// Every change runs through the team lock and its owner invariant.
 func (h *AdminHandler) InviteTeamMember(c *gin.Context) {
 	// Only owner can manage team
 	actorEmail, ok := c.Get("email")
@@ -5499,7 +5498,7 @@ func (h *AdminHandler) InviteTeamMember(c *gin.Context) {
 
 	var req struct {
 		Email string `json:"email" binding:"required"`
-		Role  string `json:"role"` // "admin" (default) or "owner"
+		Role  string `json:"role"` // owner, admin, or delegated risk role
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "email is required")
@@ -5514,12 +5513,12 @@ func (h *AdminHandler) InviteTeamMember(c *gin.Context) {
 		return
 	}
 
-	role := req.Role
+	role := strings.TrimSpace(req.Role)
 	if role == "" {
 		role = model.RoleAdmin
 	}
-	if role != model.RoleAdmin && role != model.RoleOwner {
-		response.BadRequest(c, "role must be 'admin' or 'owner'")
+	if !model.IsValidTeamRole(role) || role == model.RoleUser {
+		response.BadRequest(c, "role must be owner, admin, risk_viewer, risk_analyst, risk_operator, or risk_policy_admin")
 		return
 	}
 
@@ -5550,7 +5549,7 @@ func (h *AdminHandler) InviteTeamMember(c *gin.Context) {
 	// Under the team lock: inviting an owner as admin demotes them, and
 	// must not leave the install without an owner. The lock also decides
 	// whether anything changed, so concurrent identical invites count once.
-	previousRole, changed, err := h.Store.SetRoleAtomic(c, actorUser.ID, user.ID, role)
+	previousRole, previousAdminRole, changed, err := h.Store.SetTeamAccessAtomic(c, actorUser.ID, user.ID, role)
 	if err != nil {
 		// A placeholder created above stays as a plain user: harmless,
 		// and only left when the actor lost the owner role meanwhile.
@@ -5569,7 +5568,10 @@ func (h *AdminHandler) InviteTeamMember(c *gin.Context) {
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "team", EntityID: user.ID, Action: "member_invited",
 		ActorType: "admin", ActorID: adminID(c),
-		Changes: map[string]any{"email": req.Email, "role": role, "previous_role": previousRole},
+		Changes: map[string]any{
+			"email": req.Email, "role": role,
+			"previous_role": previousRole, "previous_admin_role": previousAdminRole,
+		},
 	})
 
 	// Notify the new admin via email. Best-effort: a send failure
@@ -5643,7 +5645,7 @@ func (h *AdminHandler) RemoveTeamMember(c *gin.Context) {
 	// last-owner invariant holds even under racing requests. The
 	// non-atomic "count then update" pattern that lived here previously
 	// could be tricked into zero owners by two simultaneous calls.
-	previousRole, changed, err := h.Store.SetRoleAtomic(c, actorUser.ID, targetID, model.RoleUser)
+	previousRole, previousAdminRole, changed, err := h.Store.SetTeamAccessAtomic(c, actorUser.ID, targetID, model.RoleUser)
 	if err != nil {
 		teamRoleError(c, err)
 		return
@@ -5657,7 +5659,10 @@ func (h *AdminHandler) RemoveTeamMember(c *gin.Context) {
 	h.Store.Audit(c, &model.AuditLog{
 		Entity: "team", EntityID: targetID, Action: "member_removed",
 		ActorType: "admin", ActorID: adminID(c),
-		Changes: map[string]any{"email": target.Email, "previous_role": previousRole},
+		Changes: map[string]any{
+			"email":         target.Email,
+			"previous_role": previousRole, "previous_admin_role": previousAdminRole,
+		},
 	})
 
 	response.OK(c, gin.H{"status": "removed"})

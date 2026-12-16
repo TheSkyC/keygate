@@ -469,23 +469,37 @@ func (s *Store) SyncAdminEmails(ctx context.Context, adminEmails []string) error
 	return nil
 }
 
-// FindUserIsAdmin checks if a user has admin privileges by querying the database.
-// This is called on every authenticated request to ensure role changes take effect immediately.
-func (s *Store) FindUserIsAdmin(ctx context.Context, userID string) bool {
-	var role string
-	err := s.DB.NewRaw("SELECT role FROM users WHERE id = ?", userID).Scan(ctx, &role)
+// FindUserAdminIdentity resolves admin-area access, full system-admin
+// authority and the effective delegated role from the database. It runs
+// on every authenticated request so role changes take effect immediately.
+func (s *Store) FindUserAdminIdentity(ctx context.Context, userID string) model.AdminIdentity {
+	var role, adminRole string
+	err := s.DB.NewRaw("SELECT role, admin_role FROM users WHERE id = ?", userID).Scan(ctx, &role, &adminRole)
 	if err != nil {
-		return false
+		return model.AdminIdentity{}
 	}
-	return role == model.RoleOwner || role == model.RoleAdmin
+	user := &model.User{Role: role, AdminRole: adminRole}
+	return model.AdminIdentity{
+		IsAdmin:       user.HasAdminAccess(),
+		IsSystemAdmin: user.IsSystemAdmin(),
+		AdminRole:     user.EffectiveAdminRole(),
+	}
 }
 
-// ListAdmins returns all users with admin or owner role.
+// FindUserIsAdmin checks whether the user can enter an admin surface.
+// Callers that need to distinguish full administrators from delegated
+// risk roles must use FindUserAdminIdentity.
+func (s *Store) FindUserIsAdmin(ctx context.Context, userID string) bool {
+	return s.FindUserAdminIdentity(ctx, userID).IsAdmin
+}
+
+// ListAdmins returns platform administrators and delegated risk roles.
 func (s *Store) ListAdmins(ctx context.Context, p Page) ([]*model.User, int, error) {
 	var out []*model.User
 	q := s.DB.NewSelect().Model(&out).
-		Where("role IN ('owner', 'admin')").
-		OrderExpr("created_at ASC, id ASC")
+		Where("role IN ('owner', 'admin') OR admin_role <> ''").
+		OrderExpr(`CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+			created_at ASC, id ASC`)
 	total, err := scanPage(ctx, q, p)
 	if err != nil {
 		return nil, 0, err
@@ -589,28 +603,25 @@ var ErrUserNotFound = errors.New("user not found")
 // TeamLockKey serializes every team role change.
 const TeamLockKey = 8675310
 
-// SetRoleAtomic changes a team member's role under one transaction lock
-// shared by every team change, and reports the role the target held
-// before, read under that lock, and whether the role changed. It
-// recounts owners inside the lock: a change that takes the owner role
-// from the last owner fails with ErrLastOwner. When actorID is set, the
-// actor must still be an owner under the lock, or it fails with
-// ErrNotOwner; the handler's own check ran before the lock, and a
-// concurrent change may have demoted the actor since. An empty actorID
-// skips that check, for changes the system makes on its own.
+// SetTeamAccessAtomic changes a team member's effective team role under
+// one transaction lock shared by every team change. teamRole accepts the
+// legacy owner/admin/user roles plus the delegated risk roles. It returns
+// the previous legacy role and admin_role, and whether anything changed.
 //
-// Why the lock? Counting owners and then updating in separate
-// statements let two concurrent demotions of two different owners both
-// see count=2 and leave zero owners; inviting an owner as admin skipped
-// the check entirely. Row locks alone only serialize changes to the
-// same target, so one advisory lock covers them all. Comparing the
-// current role inside it also keeps concurrent identical changes from
-// each reporting a change.
-func (s *Store) SetRoleAtomic(ctx context.Context, actorID, targetID, role string) (string, bool, error) {
-	if role != model.RoleOwner && role != model.RoleAdmin && role != model.RoleUser {
-		return "", false, fmt.Errorf("invalid role: %s", role)
+// Owner counting and the actor re-check happen inside the same advisory
+// lock so concurrent demotions cannot leave the install without an owner.
+func (s *Store) SetTeamAccessAtomic(ctx context.Context, actorID, targetID, teamRole string) (string, string, bool, error) {
+	if !model.IsValidTeamRole(teamRole) {
+		return "", "", false, fmt.Errorf("invalid role: %s", teamRole)
 	}
-	var targetRole string
+	nextRole, nextAdminRole := model.RoleUser, ""
+	switch {
+	case teamRole == model.RoleOwner || teamRole == model.RoleAdmin || teamRole == model.RoleUser:
+		nextRole = teamRole
+	case model.IsValidAdminRole(teamRole):
+		nextAdminRole = teamRole
+	}
+	var targetRole, targetAdminRole string
 	changed := false
 	err := s.WithXactLock(ctx, TeamLockKey, func(ctx context.Context, tx bun.Tx) error {
 		if actorID != "" {
@@ -624,14 +635,14 @@ func (s *Store) SetRoleAtomic(ctx context.Context, actorID, targetID, role strin
 			}
 		}
 
-		err := tx.NewRaw("SELECT role FROM users WHERE id = ?", targetID).Scan(ctx, &targetRole)
+		err := tx.NewRaw("SELECT role, admin_role FROM users WHERE id = ?", targetID).Scan(ctx, &targetRole, &targetAdminRole)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUserNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if targetRole == role {
+		if targetRole == nextRole && targetAdminRole == nextAdminRole {
 			return nil
 		}
 		if targetRole == model.RoleOwner {
@@ -644,13 +655,24 @@ func (s *Store) SetRoleAtomic(ctx context.Context, actorID, targetID, role strin
 			}
 		}
 
-		if _, err := tx.NewRaw("UPDATE users SET role = ?, updated_at = now() WHERE id = ?", role, targetID).Exec(ctx); err != nil {
+		if _, err := tx.NewRaw("UPDATE users SET role = ?, admin_role = ?, updated_at = now() WHERE id = ?",
+			nextRole, nextAdminRole, targetID).Exec(ctx); err != nil {
 			return err
 		}
 		changed = true
 		return nil
 	})
-	return targetRole, changed, err
+	return targetRole, targetAdminRole, changed, err
+}
+
+// SetRoleAtomic keeps the legacy owner/admin/user API while clearing
+// any delegated risk role on the target.
+func (s *Store) SetRoleAtomic(ctx context.Context, actorID, targetID, role string) (string, bool, error) {
+	if role != model.RoleOwner && role != model.RoleAdmin && role != model.RoleUser {
+		return "", false, fmt.Errorf("invalid role: %s", role)
+	}
+	previousRole, _, changed, err := s.SetTeamAccessAtomic(ctx, actorID, targetID, role)
+	return previousRole, changed, err
 }
 
 // ─── API Key ───

@@ -114,6 +114,19 @@ func TestInviteTeamMember(t *testing.T) {
 	if err := s.DB.NewRaw("SELECT count(*) FROM users WHERE email = 'sneaky@example.com'").Scan(ctx, &sneaky); err != nil || sneaky != 0 {
 		t.Errorf("refused invite left %d rows (err %v)", sneaky, err)
 	}
+
+	// A delegated risk role is stored outside the legacy owner/admin
+	// column, so it never widens access to system-admin routes.
+	if code, _ := invite("owner@example.com", ownerID, `{"email":"risk@example.com","role":"risk_analyst"}`); code != http.StatusOK {
+		t.Errorf("delegated invite = %d, want 200", code)
+	}
+	var delegatedRole, delegatedAdminRole string
+	if err := s.DB.NewRaw("SELECT role, admin_role FROM users WHERE email = 'risk@example.com'").Scan(ctx, &delegatedRole, &delegatedAdminRole); err != nil {
+		t.Fatal(err)
+	}
+	if delegatedRole != "user" || delegatedAdminRole != "risk_analyst" {
+		t.Errorf("delegated member = (%q, %q), want (user, risk_analyst)", delegatedRole, delegatedAdminRole)
+	}
 }
 
 // Removing a member: removals of one admin that all passed the handler's

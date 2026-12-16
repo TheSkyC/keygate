@@ -85,6 +85,14 @@ func (f *apiFixture) call(fn gin.HandlerFunc, method, target, body string, key *
 	c.Params = params
 	if key != nil {
 		c.Set("api_key", key)
+		c.Set("auth_type", "api_key")
+	} else {
+		// Direct handler tests act as an authenticated system admin;
+		// production routes always pass through the auth middleware.
+		c.Set("auth_type", "session")
+		c.Set("is_admin", true)
+		c.Set("is_system_admin", true)
+		c.Set("admin_role", model.AdminRoleSystem)
 	}
 	fn(c)
 	out := map[string]any{}

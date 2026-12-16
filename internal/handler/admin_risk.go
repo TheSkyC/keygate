@@ -91,6 +91,98 @@ func parseRiskQueryTime(c *gin.Context, name string) (*time.Time, bool) {
 	return &t, true
 }
 
+// riskRequestHasEvidenceAccess mirrors the route capability check for
+// response-shaping decisions. Raw IPs, device references and evidence
+// context are omitted unless the caller carries evidence permission.
+func riskRequestHasEvidenceAccess(c *gin.Context) bool {
+	switch c.GetString("auth_type") {
+	case "api_key":
+		v, _ := c.Get("api_key")
+		ak, _ := v.(*model.APIKey)
+		return ak.HasScope(model.ScopeRiskEvidenceRead)
+	case "session":
+		if c.GetBool("is_system_admin") {
+			return true
+		}
+		role := c.GetString("admin_role")
+		return role == model.AdminRoleRiskAnalyst ||
+			role == model.AdminRoleRiskOperator
+	default:
+		return false
+	}
+}
+
+// riskRequestCanDispose separates event triage from time-bounded
+// disposition. Analysts may triage events and cases but only an
+// operator (or a system admin / API key with risk:write) may create
+// or revoke restrictions.
+func riskRequestCanDispose(c *gin.Context) bool {
+	switch c.GetString("auth_type") {
+	case "api_key":
+		v, _ := c.Get("api_key")
+		ak, _ := v.(*model.APIKey)
+		return ak.HasScope(model.ScopeRiskWrite)
+	case "session":
+		if c.GetBool("is_system_admin") {
+			return true
+		}
+		return c.GetString("admin_role") == model.AdminRoleRiskOperator
+	default:
+		return false
+	}
+}
+
+func riskRequestCanExport(c *gin.Context) bool {
+	switch c.GetString("auth_type") {
+	case "api_key":
+		v, _ := c.Get("api_key")
+		ak, _ := v.(*model.APIKey)
+		return ak.HasScope(model.ScopeRiskExport)
+	case "session":
+		return c.GetBool("is_system_admin")
+	default:
+		return false
+	}
+}
+
+func redactedRiskEvent(ev *model.RiskEvent) *model.RiskEvent {
+	if ev == nil {
+		return nil
+	}
+	out := *ev
+	out.LicenseID = ""
+	out.ActivationID = ""
+	out.DeviceSeatID = ""
+	out.DeviceRef = ""
+	out.IPAddress = ""
+	out.InternalReason = ""
+	out.Context = map[string]any{}
+	out.DedupeKey = ""
+	out.ResolutionNote = ""
+	out.Redacted = true
+	return &out
+}
+
+func (h *AdminRiskHandler) riskEventResponse(c *gin.Context, ev *model.RiskEvent) *model.RiskEvent {
+	if ev == nil {
+		return nil
+	}
+	if riskRequestHasEvidenceAccess(c) {
+		return ev
+	}
+	return redactedRiskEvent(ev)
+}
+
+// requireRiskDisposition enforces the handler half of the role matrix in
+// addition to route-level scope middleware.
+func (h *AdminRiskHandler) requireRiskDisposition(c *gin.Context) bool {
+	if riskRequestCanDispose(c) {
+		return true
+	}
+	response.Err(c, http.StatusForbidden, "FORBIDDEN", "risk disposition permission required")
+	return false
+}
+
 func (h *AdminRiskHandler) checkLicenseScope(c *gin.Context, licenseID string) bool {
 	pid, err := h.Store.GetLicenseProductID(c.Request.Context(), licenseID)
 	if err != nil {
@@ -129,6 +221,15 @@ func (h *AdminRiskHandler) Overview(c *gin.Context) {
 	if err != nil {
 		response.Internal(c, err)
 		return
+	}
+	if !riskRequestHasEvidenceAccess(c) {
+		// Low-privilege viewers get aggregate counts and rule trends,
+		// not customer identifiers or raw network evidence.
+		out.TopLicenses = out.TopLicenses[:0]
+		out.TopIPs = out.TopIPs[:0]
+		for i, ev := range out.RecentEvents {
+			out.RecentEvents[i] = redactedRiskEvent(ev)
+		}
 	}
 	response.OK(c, out)
 }
@@ -182,6 +283,13 @@ func (h *AdminRiskHandler) ListEvents(c *gin.Context) {
 			return
 		}
 	}
+	if !riskRequestHasEvidenceAccess(c) &&
+		(strings.TrimSpace(c.Query("ip")) != "" ||
+			strings.TrimSpace(c.Query("device_ref")) != "" ||
+			strings.TrimSpace(c.Query("license_id")) != "") {
+		response.Err(c, http.StatusForbidden, "FORBIDDEN", "risk evidence permission required")
+		return
+	}
 	from, ok := parseRiskQueryTime(c, "from")
 	if !ok {
 		return
@@ -218,6 +326,11 @@ func (h *AdminRiskHandler) ListEvents(c *gin.Context) {
 		response.Internal(c, err)
 		return
 	}
+	if !riskRequestHasEvidenceAccess(c) {
+		for i, ev := range events {
+			events[i] = redactedRiskEvent(ev)
+		}
+	}
 	listOK(c, "events", events, total, page)
 }
 
@@ -243,7 +356,7 @@ func (h *AdminRiskHandler) GetEvent(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, ev)
+	response.OK(c, h.riskEventResponse(c, ev))
 }
 
 func (h *AdminRiskHandler) transitionEvent(c *gin.Context, action string) {
@@ -305,7 +418,7 @@ func (h *AdminRiskHandler) transitionEvent(c *gin.Context, action string) {
 			"severity": updated.Severity, "decision": updated.Decision, "status": updated.Status,
 		})
 	}
-	response.OK(c, updated)
+	response.OK(c, h.riskEventResponse(c, updated))
 }
 
 func (h *AdminRiskHandler) AckEvent(c *gin.Context)     { h.transitionEvent(c, "ack") }

@@ -171,7 +171,8 @@ func (h *AuthHandler) OTPVerify(c *gin.Context) {
 
 	response.OK(c, gin.H{
 		"status": "ok", "email": user.Email, "name": user.Name,
-		"is_admin": user.IsAdmin(), "role": user.Role,
+		"is_admin": user.IsAdmin(), "is_system_admin": user.IsSystemAdmin(),
+		"role": user.Role, "admin_role": user.EffectiveAdminRole(),
 	})
 }
 

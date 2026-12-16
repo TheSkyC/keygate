@@ -88,6 +88,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	response.OK(c, gin.H{
 		"id": user.ID, "email": user.Email, "name": user.Name,
 		"avatar_url": user.AvatarURL, "is_admin": user.IsAdmin(), "role": user.Role,
+		"is_system_admin": user.IsSystemAdmin(), "admin_role": user.EffectiveAdminRole(),
 		"password_set": user.PasswordHash != "",
 	})
 }
@@ -208,7 +209,7 @@ func (h *AuthHandler) issueSessionCookie(c *gin.Context, user *model.User) {
 	// happens at request time via DB role lookup in SessionAuth middleware.
 	token, _ := middleware.IssueJWT(
 		h.Config.JWTSecret, user.ID, user.Email, user.Name,
-		user.IsAdmin(), 24*time.Hour,
+		user.IsSystemAdmin(), 24*time.Hour,
 	)
 	setSecureCookie(c, "session", token, 24*3600, "/", h.requestIsHTTPS(c), true)
 }
@@ -333,7 +334,8 @@ func (h *AuthHandler) DevLogin(c *gin.Context) {
 
 	response.OK(c, gin.H{
 		"status": "ok", "email": user.Email, "name": user.Name,
-		"is_admin": user.IsAdmin(), "role": user.Role,
+		"is_admin": user.IsAdmin(), "is_system_admin": user.IsSystemAdmin(),
+		"role": user.Role, "admin_role": user.EffectiveAdminRole(),
 	})
 }
 

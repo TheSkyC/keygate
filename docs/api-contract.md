@@ -150,7 +150,8 @@ customer-portal ownership information, not part of the license identity.
   cookie. A key's scopes decide which routes it reaches: `admin` all
   of `/admin/*`, `licenses:write` the license routes, `releases:write`
   the release routes, and the risk center scopes `risk:read`,
-  `risk:write`, `risk:policy:write` and `risk:signal:write`. A route
+  `risk:evidence:read`, `risk:write`, `risk:policy:write`,
+  `risk:signal:write` and `risk:export`. A route
   outside a key's scopes answers `403 INSUFFICIENT_SCOPE`. Any
   non-`admin` scoped key may be bound to one product: it gets `403
   PRODUCT_SCOPE_MISMATCH` when reaching for another product's
@@ -251,14 +252,33 @@ each route requires.
 
 ### Visibility and product isolation
 
+- Admin sessions expose `is_system_admin` and `admin_role`. `owner` and
+  `admin` resolve to `system_admin`; delegated roles are `risk_viewer`,
+  `risk_analyst`, `risk_operator` and `risk_policy_admin`. Role changes
+  take effect on the next request without waiting for the JWT to expire.
+- `risk_viewer` gets overview and redacted events only. `risk_analyst`
+  adds raw evidence and event/case triage. `risk_operator` adds
+  time-bounded restrictions and escalation resets. `risk_policy_admin`
+  adds policy, guardrail, network-label and device-transfer policy
+  writes without raw-evidence or disposition authority. Export and
+  emergency switches remain system-admin only.
 - All risk reads and writes require an admin session or an API key with
-  a matching `risk:*` scope. `risk:read` covers reads, guardrail and
-  device-transfer policy reads, transfer history and the export;
-  `risk:write` covers triage, cases, restrictions, escalation resets and
-  license recheck; `risk:policy:write` covers policy, network-label,
-  guardrail and device-transfer policy writes or reads where the route
-  accepts it; `risk:signal:write` covers customer-backend signal
-  ingestion. Emergency switches are always `admin` only.
+  a matching `risk:*` scope. `risk:read` covers overview, redacted
+  events, rules, guardrail reads, device-transfer policy reads and
+  network-label reads; `risk:evidence:read` covers raw IP/device
+  evidence, cases, profiles, restrictions, escalations, transfer history
+  and license risk views; `risk:write` covers triage, cases,
+  restrictions, escalation resets and license recheck;
+  `risk:policy:write` covers policy, network-label, guardrail and
+  device-transfer policy writes or reads where the route accepts it;
+  `risk:signal:write` covers customer-backend signal ingestion;
+  `risk:export` covers raw event exports. Emergency switches are always
+  `admin` only.
+- Callers without raw-evidence access receive redacted event payloads
+  (`redacted: true`, empty evidence fields and `context: {}`) and cannot
+  filter by `ip`, `device_ref` or `license_id`. Product binding still
+  narrows every read and write and returns `403 PRODUCT_SCOPE_MISMATCH`
+  across products.
 - A product-bound key is narrowed to its product on every risk read and
   write. Listing and export silently narrow to the bound product; a
   request naming another product's resource or `product_id` answers

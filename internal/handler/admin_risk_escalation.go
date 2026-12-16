@@ -63,6 +63,9 @@ func (h *AdminRiskHandler) ListEscalations(c *gin.Context) {
 // ResetEscalation clears one counter bucket and optionally revokes the
 // automatic restriction it produced. Both actions are audited.
 func (h *AdminRiskHandler) ResetEscalation(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	var req struct {
 		SubjectType       string `json:"subject_type"`
 		SubjectID         string `json:"subject_id"`

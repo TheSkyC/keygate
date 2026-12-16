@@ -36,19 +36,42 @@ func IssueJWT(secret, userID, email, name string, isAdmin bool, ttl time.Duratio
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
 }
 
-// AdminChecker checks if a user has admin privileges by user ID.
-// Injected at startup — queries the database for the user's role.
+// AdminChecker is the legacy boolean resolver retained for callers that
+// only distinguish admin from non-admin users.
 type AdminChecker func(ctx context.Context, userID string) bool
 
-// SessionAuth validates a JWT from the Authorization header or session cookie.
-// Admin status is checked at request time (from DB, not JWT claims) for security —
-// this ensures role changes take effect immediately without waiting for JWT expiry.
-func SessionAuth(secret string, adminCheck ...AdminChecker) gin.HandlerFunc {
-	var checkAdmin AdminChecker
-	if len(adminCheck) > 0 {
-		checkAdmin = adminCheck[0]
-	}
+// AccessChecker resolves current admin access and delegated role from
+// the database on each request. A role change therefore takes effect
+// immediately without waiting for the JWT to expire.
+type AccessChecker func(ctx context.Context, userID string) model.AdminIdentity
 
+// SessionAuth validates a JWT from the Authorization header or session
+// cookie and resolves legacy system-admin status from the database.
+func SessionAuth(secret string, adminCheck ...AdminChecker) gin.HandlerFunc {
+	var check AdminChecker
+	if len(adminCheck) > 0 {
+		check = adminCheck[0]
+	}
+	return sessionAuth(secret, func(ctx context.Context, userID string) model.AdminIdentity {
+		isAdmin := false
+		if check != nil {
+			isAdmin = check(ctx, userID)
+		}
+		role := ""
+		if isAdmin {
+			role = model.AdminRoleSystem
+		}
+		return model.AdminIdentity{IsAdmin: isAdmin, IsSystemAdmin: isAdmin, AdminRole: role}
+	})
+}
+
+// SessionAuthWithAccess validates a session and attaches both admin-area
+// access and the effective delegated role.
+func SessionAuthWithAccess(secret string, resolver AccessChecker) gin.HandlerFunc {
+	return sessionAuth(secret, resolver)
+}
+
+func sessionAuth(secret string, resolver AccessChecker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		raw := extractBearer(c)
 		if raw == "" {
@@ -74,37 +97,34 @@ func SessionAuth(secret string, adminCheck ...AdminChecker) gin.HandlerFunc {
 		c.Set("email", claims.Email)
 		c.Set("name", claims.Name)
 
-		// Determine admin status at request time from database role
-		isAdmin := false
-		if checkAdmin != nil {
-			isAdmin = checkAdmin(c.Request.Context(), claims.UserID)
-		} else {
-			isAdmin = claims.IsAdmin
+		identity := model.AdminIdentity{}
+		if resolver != nil {
+			identity = resolver(c.Request.Context(), claims.UserID)
+		} else if claims.IsAdmin {
+			identity = model.AdminIdentity{
+				IsAdmin: true, IsSystemAdmin: true, AdminRole: model.AdminRoleSystem,
+			}
 		}
-		c.Set("is_admin", isAdmin)
+		c.Set("is_admin", identity.IsAdmin)
+		c.Set("is_system_admin", identity.IsSystemAdmin)
+		c.Set("admin_role", identity.AdminRole)
 		c.Next()
 	}
 }
 
-// SessionOrAPIKey accepts either:
-//
-//   - `Authorization: Bearer kg_live_<token>` — programmatic credential
-//     (api_keys row). Whether the key may access a specific route is
-//     decided by the downstream RequireScope middleware, NOT here.
-//
-//   - Session cookie OR `Authorization: Bearer <JWT>` — interactive
-//     admin login (same logic as SessionAuth).
-//
-// We deliberately don't enforce `admin` scope at this layer anymore.
-// Doing so blocks restricted-scope keys (e.g. licenses:write) from
-// ever reaching the route that they DO have permission for. Scope
-// enforcement is now per-route via RequireScope.
-//
-// auth_type ("session" or "api_key") is set so RequireScope and
-// audit code can tell the two paths apart without re-examining the
-// Authorization header.
+// SessionOrAPIKey accepts either a programmatic API key or a browser
+// session. Route-level RequireScope decides what each credential may do.
 func SessionOrAPIKey(secret string, db *store.Store, adminCheck AdminChecker) gin.HandlerFunc {
-	sessionMW := SessionAuth(secret, adminCheck)
+	return sessionOrAPIKey(db, SessionAuth(secret, adminCheck))
+}
+
+// SessionOrAPIKeyWithAccess is SessionOrAPIKey with delegated-role
+// resolution for the admin area.
+func SessionOrAPIKeyWithAccess(secret string, db *store.Store, resolver AccessChecker) gin.HandlerFunc {
+	return sessionOrAPIKey(db, SessionAuthWithAccess(secret, resolver))
+}
+
+func sessionOrAPIKey(db *store.Store, sessionMW gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		raw := extractBearer(c)
 		if strings.HasPrefix(raw, "kg_live_") {
@@ -113,18 +133,10 @@ func SessionOrAPIKey(secret string, db *store.Store, adminCheck AdminChecker) gi
 				abortWithError(c, http.StatusUnauthorized, "INVALID_API_KEY", "invalid api_key")
 				return
 			}
-			// Bump last_used + last_used_ip. Fire-and-forget; an
-			// occasional missed bump is fine but a blocked request
-			// would be terrible.
 			db.TouchAPIKey(ak.ID, c.ClientIP())
 
-			// Hand the request through with the same identity-context
-			// shape an admin session uses so downstream code (audit
-			// logs, handler helpers) doesn't need to special-case.
-			//
-			// is_admin is left UNSET here — RequireScope decides
-			// whether the key can hit this specific route. Setting it
-			// would let any valid kg_live_ token through AdminOnly().
+			// is_admin stays unset: API-key authority comes only from
+			// the explicit scopes checked by RequireScope.
 			c.Set("user_id", "apikey:"+ak.ID)
 			c.Set("email", "apikey:"+ak.ID)
 			c.Set("name", ak.Name)
@@ -133,8 +145,6 @@ func SessionOrAPIKey(secret string, db *store.Store, adminCheck AdminChecker) gi
 			c.Next()
 			return
 		}
-		// Not an api_key — delegate to JWT/cookie auth, then tag the
-		// session so RequireScope can recognise it.
 		c.Set("auth_type", "session")
 		sessionMW(c)
 	}
@@ -142,13 +152,13 @@ func SessionOrAPIKey(secret string, db *store.Store, adminCheck AdminChecker) gi
 
 func AdminOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Verify SessionAuth ran first
 		if _, exists := c.Get("user_id"); !exists {
 			abortWithError(c, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
 			return
 		}
-		v, _ := c.Get("is_admin")
-		if v != true {
+		// `is_admin` without a delegated role is the legacy system-admin
+		// context used by older tests and middleware callers.
+		if !sessionIsSystemAdmin(c) {
 			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "admin required")
 			return
 		}
@@ -156,33 +166,81 @@ func AdminOnly() gin.HandlerFunc {
 	}
 }
 
-// RequireScope is the single source of truth for "may this caller
-// touch this route?" Behavior:
+// sessionRoleScopes maps delegated risk roles to route capabilities.
+// System admins are handled before this table and always pass.
 //
-//   - Session-authenticated admin → always pass. An interactive admin
-//     login has all powers; restricting it via API-style scopes would
-//     break the dashboard.
+//   - risk_viewer: low-sensitivity overview and redacted events only.
+//   - risk_analyst: adds raw evidence and event/case triage.
+//   - risk_operator: adds time-bounded disposition actions.
+//   - risk_policy_admin: adds versioned policy and network-label writes
+//     without granting raw evidence or disposition authority.
 //
-//   - API key with `admin` scope → always pass. admin is the wildcard.
+// Export and emergency switches deliberately remain system-admin only.
+func sessionRoleScopes(role string) []string {
+	switch role {
+	case model.AdminRoleRiskViewer:
+		return []string{model.ScopeRiskRead}
+	case model.AdminRoleRiskAnalyst, model.AdminRoleRiskOperator:
+		return []string{model.ScopeRiskRead, model.ScopeRiskEvidenceRead, model.ScopeRiskWrite}
+	case model.AdminRoleRiskPolicy:
+		return []string{model.ScopeRiskRead, model.ScopeRiskPolicyWrite}
+	default:
+		return nil
+	}
+}
+
+func sessionIsSystemAdmin(c *gin.Context) bool {
+	if v, _ := c.Get("is_system_admin"); v == true {
+		return true
+	}
+	role, _ := c.Get("admin_role")
+	roleName, _ := role.(string)
+	if roleName == model.AdminRoleSystem {
+		return true
+	}
+	// Older middleware only populated is_admin; a delegated role is
+	// always explicit, so is_admin without a role keeps that legacy
+	// meaning without widening delegated sessions.
+	if roleName == "" {
+		if v, _ := c.Get("is_admin"); v == true {
+			return true
+		}
+	}
+	return false
+}
+
+func sessionCanAccessScopes(c *gin.Context, allowed []string) bool {
+	if sessionIsSystemAdmin(c) {
+		return true
+	}
+	role, _ := c.Get("admin_role")
+	roleName, _ := role.(string)
+	for _, granted := range sessionRoleScopes(roleName) {
+		if slices.Contains(allowed, granted) {
+			return true
+		}
+	}
+	return false
+}
+
+// RequireScope is the single server-side authorization point for admin
+// routes.
 //
-//   - API key with at least one of the listed `allowed` scopes → pass.
-//
-//   - Anything else (no auth, unknown scope, expired session, etc.)
-//     → 403 INSUFFICIENT_SCOPE.
-//
-// Callers list every scope that should reach this route. Passing
-// only `model.ScopeAdmin` means "admin-only" (most routes). Passing
-// `model.ScopeAdmin, model.ScopeLicensesWrite` means a license-write
-// key is also allowed, in addition to admins.
+//   - A session resolves its effective role at request time. System
+//     admins pass every route. Delegated risk roles pass only routes
+//     whose required capability is in their role's scope set.
+//   - An API key passes with `admin` (wildcard) or an explicit matching
+//     scope.
+//   - Everything else fails closed with 401/403.
 func RequireScope(allowed ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch c.GetString("auth_type") {
 		case "session":
-			if v, _ := c.Get("is_admin"); v == true {
+			if sessionCanAccessScopes(c, allowed) {
 				c.Next()
 				return
 			}
-			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "admin required")
+			abortWithError(c, http.StatusForbidden, "FORBIDDEN", "insufficient admin access")
 			return
 		case "api_key":
 			v, ok := c.Get("api_key")
@@ -195,7 +253,6 @@ func RequireScope(allowed ...string) gin.HandlerFunc {
 				abortWithError(c, http.StatusForbidden, "FORBIDDEN", "missing api key context")
 				return
 			}
-			// admin is the wildcard; otherwise any explicit match wins.
 			if slices.Contains(ak.Scopes, model.ScopeAdmin) {
 				c.Next()
 				return

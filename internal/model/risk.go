@@ -206,6 +206,9 @@ type RiskEvent struct {
 	ResolutionNote  string         `bun:",notnull,default:''" json:"resolution_note,omitempty"`
 	CreatedAt       time.Time      `bun:",nullzero,default:now()" json:"created_at"`
 	UpdatedAt       time.Time      `bun:",nullzero,default:now()" json:"updated_at"`
+	// Redacted is set only on API responses for roles without raw
+	// evidence access; it is never persisted.
+	Redacted bool `bun:"-" json:"redacted,omitempty"`
 }
 
 // RiskCase groups related events for investigation.

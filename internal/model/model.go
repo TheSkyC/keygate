@@ -21,13 +21,41 @@ type User struct {
 	PasswordHash      string    `bun:",notnull,default:''" json:"-"`
 	PasswordUpdatedAt time.Time `bun:",nullzero" json:"-"`
 	Role              string    `bun:",notnull,default:'user'" json:"role"` // owner | admin | user
-	CreatedAt         time.Time `bun:",nullzero,default:now()" json:"created_at"`
-	UpdatedAt         time.Time `bun:",nullzero,default:now()" json:"updated_at"`
+	// AdminRole delegates only the risk center to a regular user. The
+	// legacy Role column still decides owner/system-admin authority, so
+	// delegated risk operators never gain product, billing or team access.
+	AdminRole string    `bun:",notnull,default:''" json:"admin_role,omitempty"`
+	CreatedAt time.Time `bun:",nullzero,default:now()" json:"created_at"`
+	UpdatedAt time.Time `bun:",nullzero,default:now()" json:"updated_at"`
 }
 
-// IsAdmin returns true if the user has admin or owner role.
+// IsSystemAdmin reports whether the user holds full platform authority.
+func (u *User) IsSystemAdmin() bool {
+	return u != nil && (u.Role == RoleOwner || u.Role == RoleAdmin)
+}
+
+// HasAdminAccess reports whether the user may enter an admin surface.
+// A delegated risk role is an admin-area user but not a system admin.
+func (u *User) HasAdminAccess() bool {
+	return u != nil && (u.IsSystemAdmin() || IsValidAdminRole(u.AdminRole))
+}
+
+// IsAdmin keeps its historical meaning for callers that only need to
+// know whether the user can enter the admin area. Authorization must use
+// IsSystemAdmin or the role capability matrix instead.
 func (u *User) IsAdmin() bool {
-	return u.Role == "owner" || u.Role == "admin"
+	return u.HasAdminAccess()
+}
+
+// EffectiveAdminRole is the role used by authorization and the UI.
+func (u *User) EffectiveAdminRole() string {
+	if u == nil {
+		return ""
+	}
+	if u.IsSystemAdmin() {
+		return AdminRoleSystem
+	}
+	return u.AdminRole
 }
 
 const (
@@ -35,6 +63,37 @@ const (
 	RoleAdmin = "admin"
 	RoleUser  = "user"
 )
+
+const (
+	AdminRoleSystem       = "system_admin"
+	AdminRoleRiskViewer   = "risk_viewer"
+	AdminRoleRiskAnalyst  = "risk_analyst"
+	AdminRoleRiskOperator = "risk_operator"
+	AdminRoleRiskPolicy   = "risk_policy_admin"
+)
+
+// AdminIdentity is resolved from the database on each authenticated
+// request so role changes take effect immediately.
+type AdminIdentity struct {
+	IsAdmin       bool   `json:"is_admin"`
+	IsSystemAdmin bool   `json:"is_system_admin"`
+	AdminRole     string `json:"admin_role"`
+}
+
+// IsValidAdminRole reports whether raw is a supported delegated role.
+func IsValidAdminRole(raw string) bool {
+	switch raw {
+	case AdminRoleRiskViewer, AdminRoleRiskAnalyst, AdminRoleRiskOperator, AdminRoleRiskPolicy:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidTeamRole accepts legacy owner/admin plus delegated risk roles.
+func IsValidTeamRole(raw string) bool {
+	return raw == RoleOwner || raw == RoleAdmin || IsValidAdminRole(raw) || raw == RoleUser
+}
 
 type OAuthAccount struct {
 	bun.BaseModel `bun:"table:oauth_accounts"`
@@ -218,13 +277,15 @@ type APIKey struct {
 // Real customer asks decide what gets added (e.g. usage:write,
 // licenses:read). Keep this list short and meaningful.
 const (
-	ScopeAdmin           = "admin"
-	ScopeLicensesWrite   = "licenses:write"
-	ScopeReleasesWrite   = "releases:write"
-	ScopeRiskRead        = "risk:read"
-	ScopeRiskWrite       = "risk:write"
-	ScopeRiskPolicyWrite = "risk:policy:write"
-	ScopeRiskSignalWrite = "risk:signal:write"
+	ScopeAdmin            = "admin"
+	ScopeLicensesWrite    = "licenses:write"
+	ScopeReleasesWrite    = "releases:write"
+	ScopeRiskRead         = "risk:read"
+	ScopeRiskEvidenceRead = "risk:evidence:read"
+	ScopeRiskWrite        = "risk:write"
+	ScopeRiskPolicyWrite  = "risk:policy:write"
+	ScopeRiskSignalWrite  = "risk:signal:write"
+	ScopeRiskExport       = "risk:export"
 )
 
 // AllScopes is the closed enumeration used to validate
@@ -234,7 +295,8 @@ const (
 func AllScopes() []string {
 	return []string{
 		ScopeAdmin, ScopeLicensesWrite, ScopeReleasesWrite,
-		ScopeRiskRead, ScopeRiskWrite, ScopeRiskPolicyWrite, ScopeRiskSignalWrite,
+		ScopeRiskRead, ScopeRiskEvidenceRead, ScopeRiskWrite,
+		ScopeRiskPolicyWrite, ScopeRiskSignalWrite, ScopeRiskExport,
 	}
 }
 

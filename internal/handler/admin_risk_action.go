@@ -266,6 +266,9 @@ func (h *AdminRiskHandler) createRestriction(c *gin.Context, req riskRestriction
 // profile. The path IP is the default subject; a caller may name a
 // license/device/activation explicitly, but never bypasses product scope.
 func (h *AdminRiskHandler) CreateIPAction(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	ip, ok := ippolicy.Normalize(c.Param("ip"))
 	if !ok {
 		response.Err(c, http.StatusBadRequest, "INVALID_IP", "ip must be a valid IPv4 or IPv6 address")
@@ -300,6 +303,9 @@ func (h *AdminRiskHandler) deviceProduct(c *gin.Context, requested string) (stri
 }
 
 func (h *AdminRiskHandler) CreateDeviceAction(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	ref := strings.TrimSpace(c.Param("ref"))
 	if ref == "" || utf8.RuneCountInString(ref) > 256 {
 		response.BadRequest(c, "device ref is required and must be at most 256 characters")
@@ -413,6 +419,9 @@ func (h *AdminRiskHandler) readRevokeReason(c *gin.Context) (string, bool) {
 }
 
 func (h *AdminRiskHandler) RevokeRestriction(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	r, productID, ok := h.restrictionScoped(c, c.Param("id"))
 	if !ok {
 		return
@@ -425,6 +434,9 @@ func (h *AdminRiskHandler) RevokeRestriction(c *gin.Context) {
 }
 
 func (h *AdminRiskHandler) CreateLicenseRestriction(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	licenseID := c.Param("id")
 	if !h.checkLicenseScope(c, licenseID) {
 		return
@@ -440,6 +452,9 @@ func (h *AdminRiskHandler) CreateLicenseRestriction(c *gin.Context) {
 }
 
 func (h *AdminRiskHandler) RevokeLicenseRestriction(c *gin.Context) {
+	if !h.requireRiskDisposition(c) {
+		return
+	}
 	licenseID := c.Param("id")
 	if !h.checkLicenseScope(c, licenseID) {
 		return
@@ -850,6 +865,10 @@ type riskEventExportRow struct {
 }
 
 func (h *AdminRiskHandler) ExportRiskEvents(c *gin.Context) {
+	if !riskRequestCanExport(c) {
+		response.Err(c, http.StatusForbidden, "FORBIDDEN", "risk export permission required")
+		return
+	}
 	format := strings.ToLower(c.DefaultQuery("format", "csv"))
 	if format != "csv" && format != "json" {
 		response.BadRequest(c, "format must be csv or json")

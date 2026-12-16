@@ -55,6 +55,12 @@ func riskCall(f *apiFixture, fn gin.HandlerFunc, method, target, body string, ke
 	c.Params = params
 	if key != nil {
 		c.Set("api_key", key)
+		c.Set("auth_type", "api_key")
+	} else {
+		c.Set("auth_type", "session")
+		c.Set("is_admin", true)
+		c.Set("is_system_admin", true)
+		c.Set("admin_role", model.AdminRoleSystem)
 	}
 	fn(c)
 	out := map[string]any{}
@@ -530,7 +536,7 @@ func TestRiskCustomSignalValidationIdempotencyAndAssessment(t *testing.T) {
 func TestRiskExportHonoursScopeAndOmitsSecrets(t *testing.T) {
 	f := newAPIFixture(t)
 	h := newRiskHandlerForTest(f)
-	boundA := &model.APIKey{ProductID: f.prodA.ID, Scopes: []string{model.ScopeRiskRead}}
+	boundA := &model.APIKey{ProductID: f.prodA.ID, Scopes: []string{model.ScopeRiskRead, model.ScopeRiskExport}}
 	evA := seedRiskEvent(t, f, f.licA.ID, f.prodA.ID, "ev_"+f.suffix+"_export_a", "license.distinct_ips", "203.0.113.88")
 	evB := seedRiskEvent(t, f, f.licB.ID, f.prodB.ID, "ev_"+f.suffix+"_export_b", "license.distinct_ips", "203.0.113.89")
 

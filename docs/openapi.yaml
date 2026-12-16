@@ -65,10 +65,12 @@ info:
     | `admin` | every `/admin/*` route |
     | `licenses:write` | the license routes tagged **Admin Licenses** |
     | `releases:write` | the release routes tagged **Admin Releases** |
-    | `risk:read` | read-only IP / device risk center routes |
-    | `risk:write` | event triage, cases, manual restrictions and license risk actions |
-    | `risk:policy:write` | risk policies, simulation, policy versions and network labels |
+    | `risk:read` | overview, redacted events, rules and policy reads |
+    | `risk:evidence:read` | raw IP/device evidence, cases, profiles and dispositions |
+    | `risk:write` | event/case triage, restrictions and license risk actions |
+    | `risk:policy:write` | risk policies, simulation, guardrails, network labels and transfer policies |
     | `risk:signal:write` | customer-backend custom risk signals |
+    | `risk:export` | raw risk-event exports |
 
     A key with no scope reaches nothing. Each admin operation lists the
     scopes that reach it in `x-required-scopes`. Any non-`admin` scoped
@@ -2252,6 +2254,10 @@ paths:
                       name: { type: string }
                       avatar_url: { type: string }
                       is_admin: { type: boolean }
+                      is_system_admin: { type: boolean }
+                      admin_role:
+                        type: string
+                        enum: ["", system_admin, risk_viewer, risk_analyst, risk_operator, risk_policy_admin]
                       password_set:
                         type: boolean
                         description: Whether password sign-in has been configured for this account
@@ -7052,7 +7058,10 @@ paths:
     get:
       tags: [Admin Risk]
       summary: Risk center overview
-      description: Product-scoped counts, a seven-day trend, top risk licenses/IPs/rules and recent events. Admin-only.
+      description: |
+        Product-scoped counts, a seven-day trend, top risk licenses/IPs/rules
+        and recent events. Callers without raw-evidence access receive no
+        top-license/IP identifiers and redacted recent events.
       x-required-scopes: [admin, "risk:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
@@ -7096,6 +7105,10 @@ paths:
     get:
       tags: [Admin Risk]
       summary: List risk events
+      description: |
+        Callers with `risk:read` but no raw-evidence access receive redacted
+        events (`redacted: true`); evidence-only filters (`ip`, `device_ref`,
+        `license_id`) answer `403 FORBIDDEN` for those callers.
       x-required-scopes: [admin, "risk:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
@@ -7138,7 +7151,10 @@ paths:
     get:
       tags: [Admin Risk]
       summary: Get a risk event
-      description: Returns the admin-only evidence and internal context for one event.
+      description: |
+        Returns the event. Raw IP/device/license fields, internal context
+        and resolution notes are omitted (`redacted: true`, `context: {}`)
+        unless the caller has raw-evidence access.
       x-required-scopes: [admin, "risk:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
@@ -7257,7 +7273,7 @@ paths:
     get:
       tags: [Admin Risk]
       summary: List risk cases
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskProductQuery"
@@ -7315,7 +7331,7 @@ paths:
     get:
       tags: [Admin Risk]
       summary: Get a risk case
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskCaseID"
@@ -7401,7 +7417,7 @@ paths:
       tags: [Admin Risk]
       summary: Get an IP risk profile
       description: Returns the IP profile, licenses, events, restrictions and signals visible in the requested product scope.
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskIPAddress"
@@ -7458,7 +7474,7 @@ paths:
     get:
       tags: [Admin Risk]
       summary: Get a device risk profile
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskDeviceRef"
@@ -7513,7 +7529,7 @@ paths:
     get:
       tags: [Admin Risk]
       summary: List manual and rule restrictions
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskProductQuery"
@@ -7745,7 +7761,7 @@ paths:
       tags: [Admin Risk]
       summary: List progressive risk escalation states
       description: Reconstructible counter buckets grouped by subject, rule and operation. These do not alter license lifecycle status.
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskProductQuery"
@@ -7962,7 +7978,7 @@ paths:
       tags: [Admin Risk]
       summary: List device-transfer attempts
       description: Admin-only journal of allowed, denied and review-required device release attempts. Device references are non-reversible.
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/RiskProductQuery"
@@ -8219,7 +8235,7 @@ paths:
         device reference, but never License Keys, tokens, passwords, full
         email addresses, internal context or internal reason text. Each
         export is written to the admin audit log.
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:export"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
@@ -8253,7 +8269,7 @@ paths:
       tags: [Admin Risk]
       summary: Get a license's risk summary
       description: Risk score, state, active restrictions and recent events. This is not a license lifecycle endpoint.
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/LicenseID"
@@ -8276,7 +8292,7 @@ paths:
     get:
       tags: [Admin Risk]
       summary: Get a license risk timeline
-      x-required-scopes: [admin, "risk:read"]
+      x-required-scopes: [admin, "risk:evidence:read"]
       security: [{BearerAuth: []}, {CookieAuth: []}]
       parameters:
         - $ref: "#/components/parameters/LicenseID"
@@ -11700,6 +11716,9 @@ components:
         resolved_by: { type: string }
         resolved_at: { type: string, format: date-time }
         resolution_note: { type: string }
+        redacted:
+          type: boolean
+          description: True when the caller lacks raw-evidence access and sensitive fields were removed.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 

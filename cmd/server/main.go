@@ -924,7 +924,7 @@ func main() {
 			authH.OTPSend)
 		auth.POST("/otp/verify", authH.OTPVerify)
 		auth.POST("/dev-login", authH.DevLogin)
-		auth.POST("/logout", middleware.SessionAuth(cfg.JWTSecret, db.FindUserIsAdmin), authH.Logout)
+		auth.POST("/logout", middleware.SessionAuthWithAccess(cfg.JWTSecret, db.FindUserAdminIdentity), authH.Logout)
 	}
 	// Session renewal has a bucket of its own. The dashboard renews
 	// silently, so every page load of a signed-out visitor tries it once;
@@ -976,7 +976,7 @@ func main() {
 			authH.SignupVerify)
 	}
 
-	portal := v1.Group("/portal", middleware.SessionAuth(cfg.JWTSecret, db.FindUserIsAdmin))
+	portal := v1.Group("/portal", middleware.SessionAuthWithAccess(cfg.JWTSecret, db.FindUserAdminIdentity))
 	{
 		portal.GET("/me", authH.Me)
 		portal.GET("/licenses", func(c *gin.Context) {
@@ -1187,7 +1187,7 @@ func main() {
 	// concern, and a leaked CI key shouldn't be able to swap the
 	// product's release-signing identity.
 	baseAdminMW := []gin.HandlerFunc{
-		middleware.SessionOrAPIKey(cfg.JWTSecret, db, db.FindUserIsAdmin),
+		middleware.SessionOrAPIKeyWithAccess(cfg.JWTSecret, db, db.FindUserAdminIdentity),
 		middleware.RateLimitByIPScoped("admin", cfg.RateLimitAdmin, time.Minute),
 	}
 	adminMW := append([]gin.HandlerFunc{}, baseAdminMW...)
@@ -1201,6 +1201,10 @@ func main() {
 
 	riskReadMW := append([]gin.HandlerFunc{}, baseAdminMW...)
 	riskReadMW = append(riskReadMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskRead))
+	riskEvidenceMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskEvidenceMW = append(riskEvidenceMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskEvidenceRead))
+	riskExportMW := append([]gin.HandlerFunc{}, baseAdminMW...)
+	riskExportMW = append(riskExportMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskExport))
 	riskWriteMW := append([]gin.HandlerFunc{}, baseAdminMW...)
 	riskWriteMW = append(riskWriteMW, middleware.RequireScope(model.ScopeAdmin, model.ScopeRiskWrite))
 	riskPolicyMW := append([]gin.HandlerFunc{}, baseAdminMW...)
@@ -1216,6 +1220,8 @@ func main() {
 	licWrite := v1.Group("/admin", licWriteMW...)
 	relWrite := v1.Group("/admin", relWriteMW...)
 	riskRead := v1.Group("/admin", riskReadMW...)
+	riskEvidence := v1.Group("/admin", riskEvidenceMW...)
+	riskExport := v1.Group("/admin", riskExportMW...)
 	riskWrite := v1.Group("/admin", riskWriteMW...)
 	riskPolicy := v1.Group("/admin", riskPolicyMW...)
 	riskPolicyRead := v1.Group("/admin", riskPolicyReadMW...)
@@ -1355,20 +1361,24 @@ func main() {
 		riskRead.GET("/risk/overview", adminRiskH.Overview)
 		riskRead.GET("/risk/events", adminRiskH.ListEvents)
 		riskRead.GET("/risk/events/:id", adminRiskH.GetEvent)
-		riskRead.GET("/risk/cases", adminRiskH.ListCases)
-		riskRead.GET("/risk/cases/:id", adminRiskH.GetCase)
-		riskRead.GET("/risk/ips/:ip", adminRiskH.GetIPProfile)
-		riskRead.GET("/risk/devices/:ref", adminRiskH.GetDeviceProfile)
-		riskRead.GET("/risk/restrictions", adminRiskH.ListRestrictions)
-		riskRead.GET("/risk/network-labels", adminRiskH.ListNetworkLabels)
-		riskRead.GET("/risk/export", adminRiskH.ExportRiskEvents)
-		riskRead.GET("/licenses/:id/risk", adminRiskH.GetLicenseRisk)
-		riskRead.GET("/licenses/:id/risk/timeline", adminRiskH.GetLicenseRiskTimeline)
 		riskRead.GET("/risk/guardrails", adminRiskH.ListGuardrails)
-		riskRead.GET("/risk/escalations", adminRiskH.ListEscalations)
 		riskRead.GET("/risk/device-transfer-policies", adminRiskH.ListDeviceTransferPolicies)
-		riskRead.GET("/risk/device-transfers", adminRiskH.ListDeviceTransfers)
 		riskCatalog.GET("/risk/catalog", adminRiskH.RuleCatalog)
+
+		// Raw IP/device evidence, case notes and IP-bearing restriction
+		// records require an explicit evidence capability or a system admin.
+		riskEvidence.GET("/risk/cases", adminRiskH.ListCases)
+		riskEvidence.GET("/risk/cases/:id", adminRiskH.GetCase)
+		riskEvidence.GET("/risk/ips/:ip", adminRiskH.GetIPProfile)
+		riskEvidence.GET("/risk/devices/:ref", adminRiskH.GetDeviceProfile)
+		riskEvidence.GET("/risk/restrictions", adminRiskH.ListRestrictions)
+		riskEvidence.GET("/risk/escalations", adminRiskH.ListEscalations)
+		riskEvidence.GET("/risk/device-transfers", adminRiskH.ListDeviceTransfers)
+		riskEvidence.GET("/licenses/:id/risk", adminRiskH.GetLicenseRisk)
+		riskEvidence.GET("/licenses/:id/risk/timeline", adminRiskH.GetLicenseRiskTimeline)
+
+		riskRead.GET("/risk/network-labels", adminRiskH.ListNetworkLabels)
+		riskExport.GET("/risk/export", adminRiskH.ExportRiskEvents)
 
 		riskWrite.POST("/risk/events/:id/ack", riskIdem, adminRiskH.AckEvent)
 		riskWrite.POST("/risk/events/:id/resolve", riskIdem, adminRiskH.ResolveEvent)
