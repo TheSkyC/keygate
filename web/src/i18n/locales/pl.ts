@@ -156,7 +156,7 @@ const pl = {
   "plans.licenseType": "Typ licencji",
   "plans.maxActivations": "Maksymalna liczba aktywacji",
   "plans.maxSeats": "Maksymalna liczba miejsc",
-  "plans.maxSeatsHint": "Dla ilu osób jest licencja, licząc właściciela. 0 = bez limitu.",
+  "plans.maxSeatsHint": "Maksymalna liczba osób, łącznie z właścicielem; 0 oznacza brak limitu.",
   "plans.perSeat": "Sprzedaż za miejsce",
   "plans.perSeatHintSaas": "Kupujący wybierają, dla ilu osób jest licencja, i płacą za każdą z nich.",
   "plans.perSeatHintHybrid":
@@ -183,10 +183,11 @@ const pl = {
   "plans.floatingTimeout": "Limit czasu sesji pływającej (minuty)",
   "plans.tokenTtlDays": "Odstęp między potwierdzeniami (dni)",
   "plans.tokenTtlDaysHint":
-    "Jak długo urządzenie może być offline, zanim musi ponownie zostać zweryfikowane. 0 = domyślnie (7 dni).",
+    "Jak długo urządzenie może być offline, zanim musi ponownie się zweryfikować; 0 oznacza domyślne 7 dni.",
   "plans.selfSignup": "Samodzielna rejestracja",
-  "plans.selfSignupHint":
-    "Odwiedzający odbierają bezpłatną licencję z linku tego planu, potwierdzając swój e-mail. Tylko dla planów bez ceny Stripe, okresu aktualizacji lub odnowień. Link wysyła kod na każdy adres, nawet gdy konto mogą tworzyć tylko adresy posiadające licencję.",
+  "plans.selfSignupHint": "Odwiedzający odbiera bezpłatną licencję po potwierdzeniu adresu e-mail.",
+  "plans.selfSignupLicensedOnlyWarning":
+    "Bieżące ograniczenie rejestracji kont nie dotyczy samodzielnej rejestracji: link nadal wysyła kod na dowolny adres e-mail.",
   "plans.selfSignupTurnsOff":
     "Zapisanie z ceną, okresem aktualizacji lub odnowieniami wyłącza samodzielną rejestrację: link rejestracyjny tego planu przestanie przyjmować zgłoszenia.",
   "plans.signupDailyCap": "Dzienny limit rejestracji",
@@ -203,14 +204,15 @@ const pl = {
   "plans.trialFallback": "Po zakończeniu okresu próbnego przejdź na",
   "plans.trialFallbackNone": "Brak (okres próbny wygasa)",
   "plans.trialFallbackNoLongerQualifies": "już nie kwalifikuje się: okresy próbne będą wygasać",
-  "plans.trialFallbackHint":
-    "Licencje na tym planie przechodzą na wybrany plan po zakończeniu okresu próbnego, zachowując swój klucz, zamiast wygasać (do czasu przejścia klucz działa jeszcze co najmniej dzień po zakończeniu okresu próbnego, niezależnie od liczby dni karencji), a następnie obowiązują limity wybranego planu.{devices}{seats} Można wybrać tylko bezpłatne plany tego produktu, które nie są okresami próbnymi i nie są sprzedawane za miejsce. Klienci otrzymują e-mail o zakończeniu okresu próbnego (szablon Trial Expired), w którym {{.FallbackPlan}} podaje nazwę planu.",
+  "plans.trialFallbackHint": "Po zakończeniu okresu próbnego licencja zachowuje klucz i przechodzi na wybrany plan.",
+  "plans.trialFallbackDetails":
+    "Licencja działa jeszcze co najmniej dzień po zakończeniu okresu próbnego, zanim nastąpi przejście. Można wybrać tylko bezpłatne plany tego produktu, które nie są próbne ani sprzedawane za miejsce. Klienci otrzymują e-mail Trial Expired, w którym {{.FallbackPlan}} zawiera nazwę planu.",
   "plans.trialFallbackHintDevices":
-    " Już aktywowane urządzenia działają dalej, ale nowych nie można aktywować po przekroczeniu limitu.",
+    "Aktywowane urządzenia działają dalej, ale nie można aktywować nowych ponad limit nowego planu.",
   "plans.trialFallbackHintDevicesSeats":
-    " Już aktywowane urządzenia działają dalej (urządzenia wstrzymanego członka — po jego powrocie), ale nowych nie można aktywować po przekroczeniu limitu.",
+    "Aktywowane urządzenia działają dalej (urządzenia wstrzymanego członka po przywróceniu), ale nie można aktywować nowych ponad limit nowego planu.",
   "plans.trialFallbackHintSeats":
-    " Członkowie przekraczający liczbę miejsc są wstrzymywani, zaczynając od ostatnio dołączonych.",
+    "Członkowie przekraczający liczbę miejsc nowego planu są wstrzymywani, zaczynając od ostatnio dołączonych.",
   "plans.trialFallbackInvalid":
     "Wybrany plan już się nie kwalifikuje (ma teraz cenę, okres aktualizacji lub odnowienia, albo jest planem próbnym), więc okresy próbne na edytowanym planie będą wygasać. Wybierz inny plan albo opcję Brak.",
   "plans.trialFallbackNoneAvailableEdit":
@@ -221,22 +223,22 @@ const pl = {
   "plans.activationTermScope": "Zakres terminu aktywacji",
   "plans.activationTermScopeLicense": "Cała licencja",
   "plans.activationTermScopeDevice": "Na miejsce urządzenia",
-  "plans.activationTermScopeHint":
-    "Cała licencja rozpoczyna jedno odliczanie przy pierwszej aktywacji dowolnego urządzenia. Na miejsce urządzenia każde urządzenie ma własne odliczanie; wygasłe lub unieważnione miejsca nadal liczą się do limitu.",
+  "plans.activationTermLicenseHint":
+    "Cała licencja rozpoczyna odliczanie przy pierwszej aktywacji dowolnego urządzenia; późniejsze aktywacje go nie resetują.",
   "plans.deviceSeatTerm": "Termin na miejsce urządzenia",
   "plans.deviceSeatLimit": "Miejsca urządzeń",
   "plans.deviceSeatScopeBadge": "Miejsca urządzeń",
   "plans.activationTermDeviceHint":
-    "Tylko plany wieczyste. Każde urządzenie rozpoczyna własny termin przy pierwszej udanej aktywacji; kolejne aktywacje tego samego urządzenia zachowują pierwotny termin. Maksymalna liczba aktywacji oznacza łączną liczbę miejsc urządzeń, a wydane licencje zachowują zamrożony zakres i termin.",
+    "Każde urządzenie rozpoczyna własne odliczanie przy pierwszej aktywacji; późniejsze aktywacje go nie resetują.",
+  "plans.activationTermCommonHint":
+    "0 wyłącza wygasanie oparte na aktywacji; istniejące licencje zachowują pierwotne ustawienie.",
+  "plans.activationTermDeviceSeatsHint": "Maksymalna liczba aktywacji to łączna liczba miejsc urządzeń.",
   "plans.activationTermDeviceConfigInvalid":
     "Termin na miejsce urządzenia wymaga terminu aktywacji większego od 0 i maksymalnej liczby aktywacji większej od 0.",
   "plans.graceDeviceHint":
-    "Miejsca urządzeń korzystają z tego okresu karencji po własnym terminie. Ustaw 0, aby zakończyć dokładnie w terminie.",
-  "plans.graceIgnoredForActivationTerm":
-    "Licencje z dodatnim terminem aktywacji wygasają dokładnie w terminie i nie korzystają z tego okresu karencji.",
+    "Miejsca urządzeń korzystają z tego okresu karencji po terminie; 0 oznacza zakończenie dokładnie w terminie.",
+  "plans.graceIgnoredForActivationTerm": "Ta licencja wygasa dokładnie w terminie i nie korzysta z okresu karencji.",
   "plans.activationTermDays": "Termin od pierwszego aktywowania",
-  "plans.activationTermDaysHint":
-    "Tylko plany wieczyste. Termin można ustawić w minutach, godzinach lub dniach; rozpoczyna się przy pierwszym udanym aktywowaniu, a późniejsze aktywacje go nie resetują. 0 wyłącza wygaśnięcie oparte na aktywacji. Istniejące licencje zachowują termin zamrożony w chwili wydania.",
   "plans.activationTermMinutes": "Minuty",
   "plans.activationTermHours": "Godziny",
   "plans.activationTermDaysUnit": "Dni",
@@ -261,7 +263,7 @@ const pl = {
     "To natychmiast usuwa uprawnienie z tego planu. Istniejące licencje tracą dostęp do tej funkcji.",
   "plans.stripeMeterEventName": "Nazwa zdarzenia licznika Stripe (opcjonalnie)",
   "plans.stripeMeterEventNameHelp":
-    "Włącza rozliczanie licznikowe Stripe. Musi zgadzać się z event_name licznika w Stripe; każde wywołanie użycia wysyła zdarzenie licznika o tej nazwie.",
+    "Musi odpowiadać event_name licznika Stripe; każde wywołanie użycia wysyła jedno zdarzenie licznika.",
   "plans.allProducts": "Wszystkie produkty",
 
   // Licenses
@@ -1380,8 +1382,7 @@ const pl = {
   "plans.quota": "Limit",
   "plans.feature": "Funkcja",
   "plans.updatesDays": "Aktualizacje zawarte (dni)",
-  "plans.updatesDaysHint":
-    "0 = dożywotnie aktualizacje. Tylko dla planów bezterminowych i tylko, gdy kanały aktualizacji produktu już wymagają licencji — publiczny kanał serwowałby dalej po zakończeniu okresu.",
+  "plans.updatesDaysHint": "0 oznacza dożywotnie aktualizacje.",
   "plans.feedNotGated":
     "Kanały aktualizacji tego produktu są publiczne, więc okresu aktualizacji nie można jeszcze ustawić.",
   "plans.feedNotGatedLink": "Zmień, kto może pobierać, w Wydaniach",

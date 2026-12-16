@@ -152,7 +152,7 @@ const en = {
   "plans.licenseType": "License Type",
   "plans.maxActivations": "Max Activations",
   "plans.maxSeats": "Max Seats",
-  "plans.maxSeatsHint": "How many people a license holds, the owner included. 0 = no limit.",
+  "plans.maxSeatsHint": "Maximum people, including the owner; 0 means unlimited.",
   "plans.perSeat": "Sell per seat",
   "plans.perSeatHintSaas": "Buyers choose how many people the license is for, and pay for each one.",
   "plans.perSeatHintHybrid":
@@ -178,10 +178,11 @@ const en = {
   "plans.modelFloating": "Floating (concurrent)",
   "plans.floatingTimeout": "Floating Timeout (minutes)",
   "plans.tokenTtlDays": "Check-in Interval (days)",
-  "plans.tokenTtlDaysHint": "How long a device can stay offline before it must verify again. 0 = default (7 days).",
+  "plans.tokenTtlDaysHint": "How long a device can stay offline before it must verify again; 0 uses the 7-day default.",
   "plans.selfSignup": "Self sign-up",
-  "plans.selfSignupHint":
-    "Visitors claim a free license from this plan's link by confirming their email. Only for plans without a Stripe price, update period or renewals. The link mails a code to any address, even when only emails that hold a license can create an account.",
+  "plans.selfSignupHint": "Visitors claim a free license by confirming their email.",
+  "plans.selfSignupLicensedOnlyWarning":
+    "The current account sign-up restriction does not apply to self sign-up: the link still sends a code to any email address.",
   "plans.selfSignupTurnsOff":
     "Saving with a price, update period or renewals turns self sign-up off: this plan's sign-up link will stop taking sign-ups.",
   "plans.signupDailyCap": "Daily sign-up limit",
@@ -196,13 +197,14 @@ const en = {
   "plans.trialFallback": "When the trial ends, move to",
   "plans.trialFallbackNone": "Nothing (the trial expires)",
   "plans.trialFallbackNoLongerQualifies": "no longer qualifies: trials will expire",
-  "plans.trialFallbackHint":
-    "Licenses on this plan move to the chosen plan when their trial ends, keeping their key, instead of expiring (until the move, the key keeps working at least a day past the trial's end, whatever the grace days), and the chosen plan's limits then apply.{devices}{seats} Only free plans of this product that are not trials or sold per seat can be chosen. Customers get the trial ended email (the Trial Expired template), where {{.FallbackPlan}} names the plan.",
+  "plans.trialFallbackHint": "When the trial ends, the license keeps its key and moves to the selected plan.",
+  "plans.trialFallbackDetails":
+    "The license keeps working for at least one day after the trial ends before the move. Only free, non-trial plans of this product that are not sold per seat can be selected. Customers receive the Trial Expired email, where {{.FallbackPlan}} names the plan.",
   "plans.trialFallbackHintDevices":
-    " Devices already activated keep working, but no new ones can be activated beyond its limit.",
+    "Activated devices keep working, but no new ones can be activated beyond the new plan's limit.",
   "plans.trialFallbackHintDevicesSeats":
-    " Devices already activated keep working (a paused member's once they are back), but no new ones can be activated beyond its limit.",
-  "plans.trialFallbackHintSeats": " Members beyond its seats are paused, the last to join first.",
+    "Activated devices keep working (a paused member's once restored), but no new ones can be activated beyond the new plan's limit.",
+  "plans.trialFallbackHintSeats": "Members beyond the new plan's seats are paused, the last to join first.",
   "plans.trialFallbackInvalid":
     "The chosen plan no longer qualifies (it now has a price, an update period or renewals, or is a trial plan), so trials on the plan you are editing will expire. Choose another plan, or Nothing.",
   "plans.trialFallbackNoneAvailableEdit":
@@ -213,22 +215,22 @@ const en = {
   "plans.activationTermScope": "Activation term scope",
   "plans.activationTermScopeLicense": "Whole license",
   "plans.activationTermScopeDevice": "Per device seat",
-  "plans.activationTermScopeHint":
-    "Whole license starts one countdown when any device first activates. Per device seat gives every device its own countdown; expired or revoked seats stay consumed.",
+  "plans.activationTermLicenseHint":
+    "The whole license starts one countdown when any device first activates; later activations do not reset it.",
   "plans.deviceSeatTerm": "Term per device seat",
   "plans.deviceSeatLimit": "Device seats",
   "plans.deviceSeatScopeBadge": "Device seats",
   "plans.activationTermDeviceHint":
-    "Perpetual plans only. Each device starts its own term on its first successful activation; later activations of the same device keep the original deadline. Max activations is the total device seats, and issued licenses keep their frozen scope and term.",
+    "Each device starts its own countdown when it first activates; later activations do not reset it.",
+  "plans.activationTermCommonHint":
+    "0 disables activation-based expiry; existing licenses keep their original setting.",
+  "plans.activationTermDeviceSeatsHint": "Max activations is the total number of device seats.",
   "plans.activationTermDeviceConfigInvalid":
     "Device-seat timing needs an activation term above 0 and max activations above 0.",
-  "plans.graceDeviceHint":
-    "Device seats use this grace period after their own deadline. Set 0 to stop at the exact deadline.",
+  "plans.graceDeviceHint": "Device seats use this grace period after their deadline; 0 stops them exactly on time.",
   "plans.graceIgnoredForActivationTerm":
-    "Licences with a positive activation term expire exactly at their deadline and do not use this grace period.",
+    "This license expires at its exact deadline and does not use the grace period.",
   "plans.activationTermDays": "Term from first activation",
-  "plans.activationTermDaysHint":
-    "Perpetual plans only. Set the term in minutes, hours or days; it starts at the first successful activation and later activations never reset it. 0 disables activation-based expiry. Existing licences keep the term frozen when they were issued.",
   "plans.activationTermMinutes": "Minutes",
   "plans.activationTermHours": "Hours",
   "plans.activationTermDaysUnit": "Days",
@@ -252,7 +254,7 @@ const en = {
     "This removes the entitlement from this plan immediately. Existing licenses lose access to the feature.",
   "plans.stripeMeterEventName": "Stripe meter event name (optional)",
   "plans.stripeMeterEventNameHelp":
-    "Enable Stripe metered billing. Match the event_name on your Stripe meter; each usage call pushes a meter event with this name.",
+    "Must match the event_name on your Stripe meter; each usage call sends one meter event.",
   "plans.allProducts": "All products",
 
   // Licenses
@@ -1354,8 +1356,7 @@ const en = {
   "plans.quota": "Quota",
   "plans.feature": "Feature",
   "plans.updatesDays": "Updates Included (days)",
-  "plans.updatesDaysHint":
-    "0 = updates for life. Perpetual plans only, and only once the product's update feeds require a license — a public feed would serve past the period.",
+  "plans.updatesDaysHint": "0 means updates for life.",
   "plans.feedNotGated": "This product's update feeds are public, so an update period cannot be set yet.",
   "plans.feedNotGatedLink": "Change who can download in Releases",
   "plans.renewalDays": "Renewal Length (days)",

@@ -148,7 +148,7 @@ const zh = {
   "plans.licenseType": "许可类型",
   "plans.maxActivations": "最大激活数",
   "plans.maxSeats": "最大席位数",
-  "plans.maxSeatsHint": "一个许可证最多可供多少人使用，包含所有者。0 表示不限席位。",
+  "plans.maxSeatsHint": "包含所有者的最大人数；0 表示不限。",
   "plans.perSeat": "按席位销售",
   "plans.perSeatHintSaas": "买家自己选择人数，按人数付费。",
   "plans.perSeatHintHybrid": "买家自己选择人数，按人数付费；设备数按每个席位计算，许可证上的所有人共享。",
@@ -170,10 +170,10 @@ const zh = {
   "plans.modelFloating": "浮动 (并发)",
   "plans.floatingTimeout": "浮动会话超时 (分钟)",
   "plans.tokenTtlDays": "签到间隔 (天)",
-  "plans.tokenTtlDaysHint": "设备离线多久后必须重新验证。0 = 默认 (7 天)。",
+  "plans.tokenTtlDaysHint": "设备离线后必须重新验证的间隔；0 使用默认 7 天。",
   "plans.selfSignup": "自助注册",
-  "plans.selfSignupHint":
-    "访客通过此套餐链接确认邮箱即可领取免费许可证。仅适用于没有 Stripe 价格、更新期和续费的套餐。即使设置为仅持有许可证的邮箱才能创建账号，此链接也会向任何邮箱发送验证码。",
+  "plans.selfSignupHint": "访客确认邮箱后即可领取免费许可证。",
+  "plans.selfSignupLicensedOnlyWarning": "当前账号注册限制不适用于自助注册：链接仍会向任意邮箱发送验证码。",
   "plans.selfSignupTurnsOff": "设置价格、更新期或续费后保存，会关闭自助注册：此套餐的注册链接将不再接受注册。",
   "plans.signupDailyCap": "每日注册上限",
   "plans.signupDailyCapHint": "每天 (UTC) 新增的许可证数量。0 = 不限。",
@@ -187,12 +187,12 @@ const zh = {
   "plans.trialFallback": "试用结束后转到",
   "plans.trialFallbackNone": "无（试用结束后直接过期）",
   "plans.trialFallbackNoLongerQualifies": "已不符合条件：试用结束后将直接过期",
-  "plans.trialFallbackHint":
-    "试用结束时，此方案的许可证将转到所选方案，并保留原有密钥，而不是过期（在转移之前，无论宽限天数是多少，密钥在试用结束后至少还能用一天），之后按所选方案的限制执行。{devices}{seats}只能选择此产品中非试用、不按席位销售的免费方案。客户会收到试用已结束邮件（Trial Expired 模板），其中 {{.FallbackPlan}} 是所选方案的名称。",
-  "plans.trialFallbackHintDevices": "已激活的设备继续可用，但不能超出上限激活新设备。",
-  "plans.trialFallbackHintDevicesSeats":
-    "已激活的设备继续可用（被暂停成员的设备在恢复后可用），但不能超出上限激活新设备。",
-  "plans.trialFallbackHintSeats": "超出席位的成员会被暂停，最后加入的先暂停。",
+  "plans.trialFallbackHint": "试用结束后，许可证保留原密钥，转入所选方案。",
+  "plans.trialFallbackDetails":
+    "转移前至少还能使用一天。只能选择此产品中非试用、非按席位销售的免费方案。客户会收到 Trial Expired 邮件，其中 {{.FallbackPlan}} 为方案名称。",
+  "plans.trialFallbackHintDevices": "已激活设备可继续使用，但不能超出新方案上限。",
+  "plans.trialFallbackHintDevicesSeats": "已激活设备可继续使用（已暂停成员恢复后可用），但不能超出新方案上限。",
+  "plans.trialFallbackHintSeats": "超出新方案席位的成员会暂停，最后加入的优先。",
   "plans.trialFallbackInvalid":
     "所选方案已不符合条件（现在有价格、更新期或续费，或者是试用方案），正在编辑的这个方案上的试用结束后会直接过期。请选择其他方案，或者选择“无”。",
   "plans.trialFallbackNoneAvailableEdit":
@@ -207,19 +207,17 @@ const zh = {
   "plans.activationTermScope": "计时范围",
   "plans.activationTermScopeLicense": "整张许可证",
   "plans.activationTermScopeDevice": "按设备席位",
-  "plans.activationTermScopeHint":
-    "整张许可证：任一设备首次激活后统一开始倒计时。按设备席位：每台设备首次激活时独立计时；已到期或撤销的席位仍计入消耗。",
+  "plans.activationTermLicenseHint": "任一设备首次激活后统一开始倒计时，重复激活不重置。",
   "plans.deviceSeatTerm": "单设备席位期限",
   "plans.deviceSeatLimit": "设备席位上限",
   "plans.deviceSeatScopeBadge": "设备席位计时",
-  "plans.activationTermDeviceHint":
-    "仅永久套餐可设置。每台设备首次成功激活后开始自己的期限，同一设备后续激活不会重置。最大激活数表示设备席位总数；已生成的卡会保留发卡时冻结的范围和期限。",
+  "plans.activationTermDeviceHint": "每台设备首次激活后独立计时，重复激活不重置。",
+  "plans.activationTermCommonHint": "0 表示不按激活时间到期；旧许可证保留原设置。",
+  "plans.activationTermDeviceSeatsHint": "最大激活数即设备席位总数。",
   "plans.activationTermDeviceConfigInvalid": "按设备席位计时需要大于 0 的激活期限和最大激活数。",
-  "plans.graceDeviceHint": "设备席位到期后会使用这里的宽限天数。要严格按时到期，请设为 0。",
-  "plans.graceIgnoredForActivationTerm": "设置了首次激活起算期限的许可证会在精确截止时间失效，不使用这里的宽限天数。",
+  "plans.graceDeviceHint": "设备席位到期后使用此宽限天数；0 表示严格按时到期。",
+  "plans.graceIgnoredForActivationTerm": "此许可证按精确截止时间失效，不使用宽限天数。",
   "plans.activationTermDays": "首次激活起算期限",
-  "plans.activationTermDaysHint":
-    "仅永久套餐可设置。可精确到分钟、小时或天：首次成功激活后按该期限到期，之后重复激活不会重置。0 表示不按激活时间计算到期。已生成的卡保留发卡时冻结的期限。",
   "plans.activationTermMinutes": "分钟",
   "plans.activationTermHours": "小时",
   "plans.activationTermDaysUnit": "天",
@@ -236,8 +234,7 @@ const zh = {
   "plans.deleteEntitlementTitle": "删除 {feature}?",
   "plans.deleteEntitlementDesc": "此操作会立即从该套餐中移除该权益,所有该套餐的 license 将失去该 feature 的访问权限。",
   "plans.stripeMeterEventName": "Stripe meter event name(可选)",
-  "plans.stripeMeterEventNameHelp":
-    "启用 Stripe 计量计费。需与你在 Stripe dashboard 配置的 meter 上的 event_name 一致,每次 usage 调用会向该 meter 推送一条事件。",
+  "plans.stripeMeterEventNameHelp": "需与 Stripe meter 的 event_name 一致；每次 usage 调用会推送一条事件。",
   "plans.allProducts": "全部产品",
 
   // Licenses
@@ -1289,8 +1286,7 @@ const zh = {
   "plans.quota": "配额",
   "plans.feature": "功能",
   "plans.updatesDays": "包含更新（天）",
-  "plans.updatesDaysHint":
-    "0 表示永久更新。仅永久许可证适用，且要先让产品的更新 feed 需要许可证——公开的 feed 会把更新期之后的版本照发不误。",
+  "plans.updatesDaysHint": "0 表示永久更新。",
   "plans.feedNotGated": "这个产品的更新 feed 目前是公开的，暂时不能设置维护期。",
   "plans.feedNotGatedLink": "在发布管理里修改谁能下载",
   "plans.renewalDays": "续费时长（天）",

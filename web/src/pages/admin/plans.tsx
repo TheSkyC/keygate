@@ -3,6 +3,7 @@ import { Copy, Package, Pencil, Plus, Trash2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { CopyableId } from "@/components/copyable-id"
+import { HelpTip } from "@/components/help-tip"
 import { ProductSelect } from "@/components/product-select"
 import { showToast } from "@/components/toast"
 import {
@@ -479,6 +480,13 @@ function PlanDialog({
     max_quantity: plan?.max_quantity ?? 100,
   })
 
+  const { data: settingsData } = useQuery({
+    queryKey: ["admin", "settings"],
+    queryFn: admin.getSettings,
+    enabled: form.self_signup,
+  })
+  const signupRestricted = settingsData?.settings?.signup_mode === "licensed_only"
+
   const set = (key: string, val: string | number | boolean) => setForm((f) => ({ ...f, [key]: val }))
   const setActivationTerm = (value: number, unit: ActivationTermUnit) => {
     setForm((f) => ({
@@ -778,6 +786,9 @@ function PlanDialog({
                     value={form.max_activations}
                     onChange={(e) => set("max_activations", Number(e.target.value))}
                   />
+                  {isDeviceScope && (
+                    <p className="text-xs text-muted-foreground">{t("plans.activationTermDeviceSeatsHint")}</p>
+                  )}
                 </div>
               )}
               {supports.seats && !perSeat && (
@@ -872,7 +883,9 @@ function PlanDialog({
                       <SelectItem value="device">{t("plans.activationTermScopeDevice")}</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">{t("plans.activationTermScopeHint")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isDeviceScope ? t("plans.activationTermDeviceHint") : t("plans.activationTermLicenseHint")}
+                  </p>
                 </div>
               )}
               {isPerpetual && (
@@ -900,9 +913,7 @@ function PlanDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {isDeviceScope ? t("plans.activationTermDeviceHint") : t("plans.activationTermDaysHint")}
-                  </p>
+                  <p className="text-xs text-muted-foreground">{t("plans.activationTermCommonHint")}</p>
                 </div>
               )}
               {isTrial && (
@@ -941,19 +952,20 @@ function PlanDialog({
                     <p className="text-xs text-muted-foreground">
                       {t(plan ? "plans.trialFallbackNoneAvailableEdit" : "plans.trialFallbackNoneAvailable")}
                     </p>
-                  ) : (
-                    // What applies after the move, for what the product has.
-                    <p className="text-xs text-muted-foreground">
-                      {t("plans.trialFallbackHint", {
-                        devices: !supports.activations
-                          ? ""
-                          : t(
-                              supports.seats ? "plans.trialFallbackHintDevicesSeats" : "plans.trialFallbackHintDevices",
-                            ),
-                        seats: supports.seats ? t("plans.trialFallbackHintSeats") : "",
-                      })}
-                    </p>
-                  )}
+                  ) : selectedFallback ? (
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      <p className="flex items-center gap-1.5">
+                        <span>{t("plans.trialFallbackHint")}</span>
+                        <HelpTip text={t("plans.trialFallbackDetails")} />
+                      </p>
+                      {supports.activations && (
+                        <p>
+                          {t(supports.seats ? "plans.trialFallbackHintDevicesSeats" : "plans.trialFallbackHintDevices")}
+                        </p>
+                      )}
+                      {supports.seats && <p>{t("plans.trialFallbackHintSeats")}</p>}
+                    </div>
+                  ) : null}
                 </div>
               )}
               <div className="space-y-2 flex items-center gap-3 pt-5">
@@ -992,6 +1004,11 @@ function PlanDialog({
                     <Label htmlFor="plan-self-signup">{t("plans.selfSignup")}</Label>
                   </div>
                   <p className="text-xs text-muted-foreground">{t("plans.selfSignupHint")}</p>
+                  {form.self_signup && signupRestricted && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      {t("plans.selfSignupLicensedOnlyWarning")}
+                    </p>
+                  )}
                 </div>
               )}
               {!charges && form.self_signup && (
@@ -1270,13 +1287,15 @@ function EntitlementSection({ planId, entitlements: initial }: { planId: string;
                     Configure the meter (and event_name) in your Stripe
                     dashboard first. */}
                 <div className="space-y-2 sm:col-span-2">
-                  <Label className="text-xs">{t("plans.stripeMeterEventName")}</Label>
+                  <Label className="flex items-center gap-1.5 text-xs">
+                    {t("plans.stripeMeterEventName")}
+                    <HelpTip text={t("plans.stripeMeterEventNameHelp")} />
+                  </Label>
                   <Input
                     value={newEnt.stripe_meter_event_name}
                     onChange={(e) => setNewEnt((n) => ({ ...n, stripe_meter_event_name: e.target.value }))}
                     placeholder="api_calls (configured in Stripe dashboard)"
                   />
-                  <p className="text-[10px] text-muted-foreground">{t("plans.stripeMeterEventNameHelp")}</p>
                 </div>
               </>
             )}
