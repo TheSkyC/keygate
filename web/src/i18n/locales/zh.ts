@@ -245,8 +245,7 @@ const zh = {
   "licenses.revealKey": "显示密钥",
   "licenses.rotateKey": "重新签发密钥",
   "licenses.rotateKeyTitle": "重新签发许可证密钥？",
-  "licenses.rotateKeyDesc":
-    "当前密钥会立即失效，仍在使用它的设备和浮动会话会被移除（包括还没换成个人密钥的成员设备），需要在这些设备上重新输入密钥。成员的个人密钥和设备不受影响。",
+  "licenses.rotateKeyDesc": "当前密钥立即失效，使用它的设备和浮动会话会被移除；成员自己的密钥和设备不受影响。",
   "licenses.rotateKeyDone": "许可证密钥已重新签发",
   "licenses.keyHolder": "激活所用密钥",
   "licenses.keyHolderLicense": "许可证主密钥",
@@ -259,11 +258,10 @@ const zh = {
   "licenses.inviteCancelled": "邀请已取消",
   "licenses.reissueMemberKeyTitle": "重新签发 {email} 的密钥？",
   "licenses.reissueMemberKeyDesc":
-    "对方当前的密钥会立即失效，用它激活的设备和浮动会话会被移除，需要在这些设备上重新输入新密钥。新密钥会显示在这里和对方的门户中；系统不会通知对方，请告知对方。所有者和其他成员的密钥及设备不受影响。",
+    "旧密钥立即失效，使用它的设备和浮动会话会被移除，需要重新输入新密钥。新密钥会显示在此处和对方门户，系统不会通知对方；其他成员的密钥和设备不受影响。",
   "licenses.adminRemoveMemberDesc":
-    "{email} 将立即失去访问权限：其个人密钥会失效，用它激活的设备和浮动会话也会被移除。如果对方也拿到过许可证主密钥，请同时重新签发主密钥。",
-  "licenses.rotateKeyAdminNote":
-    "系统不会通知所有者，请把这里显示的新密钥复制给对方。许可证可用时，也可以用“重发邮件”发送。",
+    "{email} 将立即失去访问权限：其个人密钥失效，用它激活的设备和浮动会话会被移除；若对方持有主密钥，请同时重新签发。",
+  "licenses.rotateKeyAdminNote": "系统不会通知所有者；请复制新密钥发给对方，或在许可证可用时重发邮件。",
   "licenses.validUntil": "有效期至",
   "licenses.perpetual": "永久",
   "licenses.validUntilOptional": "有效期至（可选）",
@@ -336,7 +334,7 @@ const zh = {
   "licenses.convertToTemplate": "转换为模板",
   "licenses.keyTemplate": "卡密模板",
   "licenses.keyTemplateHint":
-    "可用变量：{random}、{seq}、{batch}、{date}。批量模板必须包含 {random}、{seq} 或 {batch}，确保每张卡密唯一。",
+    "可用变量：{random}、{seq}、{batch}、{date}；批量模板至少包含 {random}、{seq} 或 {batch} 之一，确保每张卡密唯一。",
   "licenses.keyTemplatePreview": "结构预览",
   "licenses.keyTemplatePreviewHint": "真实的随机值和批次 ID 会在提交时由服务端生成。",
   "licenses.invalidKey": "只能使用字母、数字、连字符和下划线，长度不超过 128 个字符。",
@@ -624,9 +622,9 @@ const zh = {
   "licenses.cleanupAllDisabled": "当前筛选有 {count} 张可清理许可证，超过单次上限 {limit} 张。请缩小筛选范围后再全选。",
   "licenses.cleanupRowSelect": "选择 {key}",
   "licenses.cleanupConfirmWarning": "永久删除不可撤销。原卡密可以重新创建，但旧许可证 ID、席位和激活记录无法恢复。",
-  "licenses.cleanupConfirmSelectedHint": "将删除逐项选中的 {count} 张许可证。服务端会在删除前逐张重新校验资格。",
+  "licenses.cleanupConfirmSelectedHint": "将删除逐项选中的 {count} 张许可证；删除前会逐张重新校验资格。",
   "licenses.cleanupConfirmAllHint":
-    "将删除当前预览筛选中全部 {count} 张可清理许可证。如果确认前集合发生变化，操作会被拒绝，需要刷新预览后重试。",
+    "将删除当前筛选中的全部 {count} 张可清理许可证；若确认前集合变化，操作会被拒绝，需要刷新后重试。",
   "licenses.cleanupConfirmCount": "待删除许可证",
   "licenses.cleanupConfirmLabel": "输入 DELETE 以确认",
   "licenses.cleanupConfirmAction": "清理所选",

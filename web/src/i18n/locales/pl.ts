@@ -277,7 +277,7 @@ const pl = {
   "licenses.rotateKey": "Wydaj ponownie klucz",
   "licenses.rotateKeyTitle": "Wydać ponownie ten klucz licencyjny?",
   "licenses.rotateKeyDesc":
-    "Dotychczasowy klucz przestaje działać od razu, a urządzenia i sesje pływające korzystające z niego zostają usunięte, w tym komputery członków, które nie przeszły jeszcze na własny klucz — trzeba na nich wpisać klucz ponownie. Własne klucze i urządzenia członków nie są dotknięte.",
+    "Bieżący klucz natychmiast przestaje działać. Urządzenia i sesje pływające, które go używają, zostaną usunięte; własne klucze i urządzenia członków pozostają aktywne.",
   "licenses.rotateKeyDone": "Klucz licencyjny wydany ponownie",
   "licenses.keyHolder": "Aktywowano za pomocą",
   "licenses.keyHolderLicense": "Klucz licencyjny",
@@ -292,11 +292,11 @@ const pl = {
   "licenses.inviteCancelled": "Zaproszenie odwołane",
   "licenses.reissueMemberKeyTitle": "Wydać ponownie klucz dla {email}?",
   "licenses.reissueMemberKeyDesc":
-    "Dotychczasowy klucz tej osoby przestaje działać od razu, a urządzenia i sesje pływające aktywowane za jego pomocą zostają usunięte; trzeba na nich wpisać nowy klucz ponownie. Nowy klucz jest widoczny tutaj i w portalu tej osoby; nie jest o tym informowana — poinformuj ją samodzielnie. Klucze i urządzenia właściciela oraz innych członków nie są dotknięte.",
+    "Stary klucz natychmiast przestaje działać, a urządzenia i sesje pływające, które go używają, zostają usunięte; trzeba na nich wpisać nowy klucz. Pojawia się on tutaj i w portalu tej osoby, ale nie jest ona powiadamiana. Klucze i urządzenia pozostałych członków nie są dotknięte.",
   "licenses.adminRemoveMemberDesc":
-    "{email} traci dostęp od razu: jego własny klucz przestaje działać, a urządzenia i sesje pływające aktywowane za jego pomocą zostają usunięte. Jeśli ta osoba miała też klucz licencyjny, wydaj go ponownie.",
+    "{email} natychmiast traci dostęp: klucz osobisty tej osoby przestaje działać, a urządzenia i sesje pływające aktywowane tym kluczem zostają usunięte. Jeśli ta osoba ma też klucz licencyjny, wydaj go ponownie.",
   "licenses.rotateKeyAdminNote":
-    "Właściciel nie jest o tym informowany: przekaż mu nowy klucz pokazany tutaj. Opcja Wyślij e-mail ponownie również go wysyła, dopóki licencja jest aktywna.",
+    "Właściciel nie jest powiadamiany: skopiuj mu nowy klucz lub użyj opcji Wyślij e-mail ponownie, gdy licencja jest aktywna.",
   "licenses.validUntil": "Ważna do",
   "licenses.perpetual": "Bezterminowa",
   "licenses.validUntilOptional": "Ważna do (opcjonalnie)",
@@ -381,7 +381,7 @@ const pl = {
   "licenses.convertToTemplate": "Użyj szablonu",
   "licenses.keyTemplate": "Szablon klucza licencyjnego",
   "licenses.keyTemplateHint":
-    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
+    "Dostępne zmienne: {random}, {seq}, {batch}, {date}. Szablon partii musi zawierać co najmniej jeden z tych znaczników: {random}, {seq} lub {batch}, aby każdy klucz był unikalny.",
   "licenses.keyTemplatePreview": "Podgląd struktury",
   "licenses.keyTemplatePreviewHint":
     "Rzeczywiste losowe wartości i identyfikator partii serwer przydziela podczas wysyłania.",
@@ -697,9 +697,9 @@ const pl = {
   "licenses.cleanupConfirmWarning":
     "Trwałego usunięcia nie można cofnąć. Usunięte klucze można utworzyć ponownie, ale starych ID licencji, miejsc i historii aktywacji nie da się przywrócić.",
   "licenses.cleanupConfirmSelectedHint":
-    "Usuwasz {count} indywidualnie wybranych licencji. Serwer ponownie sprawdzi każdą pozycję przed usunięciem.",
+    "Usuwa {count} indywidualnie wybranych licencji. Każda zostanie ponownie sprawdzona przed usunięciem.",
   "licenses.cleanupConfirmAllHint":
-    "Usuwasz wszystkie {count} kwalifikujące się licencje w podglądanym filtrze. Jeśli zbiór zmieni się przed potwierdzeniem, operacja zostanie odrzucona i trzeba będzie odświeżyć podgląd.",
+    "Usuwa wszystkie {count} kwalifikujące się licencje w bieżącym filtrze. Jeśli zbiór zmieni się przed potwierdzeniem, operacja zostanie odrzucona; odśwież i spróbuj ponownie.",
   "licenses.cleanupConfirmCount": "Licencje do usunięcia",
   "licenses.cleanupConfirmLabel": "Wpisz DELETE, aby potwierdzić",
   "licenses.cleanupConfirmAction": "Wyczyść wybrane",

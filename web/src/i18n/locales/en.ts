@@ -268,7 +268,7 @@ const en = {
   "licenses.rotateKey": "Reissue key",
   "licenses.rotateKeyTitle": "Reissue this license key?",
   "licenses.rotateKeyDesc":
-    "The current key stops working at once, and the devices and floating sessions still on it are removed, including members' machines not yet moved to their own key; enter a key on them again. Members' own keys and devices are not affected.",
+    "The current key stops working immediately. Devices and floating sessions using it are removed; members' own keys and devices stay active.",
   "licenses.rotateKeyDone": "License key reissued",
   "licenses.keyHolder": "Activated with",
   "licenses.keyHolderLicense": "License key",
@@ -282,11 +282,11 @@ const en = {
   "licenses.inviteCancelled": "Invitation cancelled",
   "licenses.reissueMemberKeyTitle": "Reissue {email}'s key?",
   "licenses.reissueMemberKeyDesc":
-    "Their current key stops working at once, and the devices and floating sessions activated with it are removed; they enter the new key on them again. The new key is shown here and in their portal; they are not told, so let them know. The owner's and other members' keys and devices are not affected.",
+    "The old key stops working immediately, and devices and floating sessions using it are removed; the new key must be entered on them. It appears here and in their portal, but the member is not notified. Other members' keys and devices are unaffected.",
   "licenses.adminRemoveMemberDesc":
-    "{email} loses access at once: their own key stops working, and the devices and floating sessions activated with it are removed. If they also had the license key, reissue it too.",
+    "{email} loses access immediately: their personal key stops working, and devices and floating sessions activated with it are removed. If they also have the license key, reissue it too.",
   "licenses.rotateKeyAdminNote":
-    "The owner is not told: copy the new key shown here to them. Resend email sends it too, while the license is usable.",
+    "The owner is not notified: copy the new key to them, or resend the email while the license is usable.",
   "licenses.validUntil": "Valid Until",
   "licenses.perpetual": "Perpetual",
   "licenses.validUntilOptional": "Valid until (optional)",
@@ -364,7 +364,7 @@ const en = {
   "licenses.convertToTemplate": "Convert to template",
   "licenses.keyTemplate": "License key template",
   "licenses.keyTemplateHint":
-    "Available variables: {random}, {seq}, {batch}, {date}. Batch templates need {random}, {seq}, or {batch} so every key is unique.",
+    "Variables: {random}, {seq}, {batch}, {date}. Batch templates need at least one of {random}, {seq}, or {batch} so each key is unique.",
   "licenses.keyTemplatePreview": "Structure preview",
   "licenses.keyTemplatePreviewHint": "The real random values and batch ID are assigned by the server when you submit.",
   "licenses.invalidKey": "Use only letters, numbers, hyphens, and underscores, up to 128 characters.",
@@ -676,9 +676,9 @@ const en = {
   "licenses.cleanupConfirmWarning":
     "Permanent deletion cannot be undone. Deleted keys can be created again, but their old license IDs, seats, and activation history cannot be restored.",
   "licenses.cleanupConfirmSelectedHint":
-    "You are deleting {count} individually selected license(s). The server will re-check every item before deletion.",
+    "Deletes the {count} individually selected licenses. Each is rechecked before deletion.",
   "licenses.cleanupConfirmAllHint":
-    "You are deleting all {count} eligible license(s) in the previewed filter. If the set changes before confirmation, the operation is rejected and you must refresh.",
+    "Deletes all {count} eligible licenses in this filter. If the set changes before confirmation, the operation is rejected; refresh and try again.",
   "licenses.cleanupConfirmCount": "Licenses to delete",
   "licenses.cleanupConfirmLabel": "Type DELETE to confirm",
   "licenses.cleanupConfirmAction": "Clean up selected",
