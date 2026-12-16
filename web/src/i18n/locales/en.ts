@@ -875,12 +875,14 @@ const en = {
   "settings.maintenance": "Maintenance periods",
   "settings.maintenanceEnabled": "Enable maintenance-period features",
   "settings.maintenanceDesc":
-    "Bounded update periods, renewals, gated update feeds and manual cutoffs stay refused until this is on. Turn it on only after every replica runs a version with this setting; older replicas would ignore the cutoff and serve newer releases. Switching it off stops new bounded licences and new renewal checkouts; a renewal checkout already open in Stripe still fulfils if it is paid, since it extends a period the licence already has. Switch it off again before rolling back to a version without this setting. The wait after gating a feed is measured against the longest STORAGE_FEED_URL_TTL this install is known to have used (the feed_url_ttl_bound setting): to shorten it, move every replica to the shorter TTL first, wait out the links signed under the old one, then lower that setting.",
+    "Enable to sell maintenance periods and renewals and gate update downloads; disabling stops new issuance but does not revoke existing checkouts.",
+  "settings.maintenanceDeployHint": "Upgrade all replicas before enabling; disable before rolling back.",
+  "settings.maintenanceDetails":
+    "Disabling stops new finite maintenance licenses and renewal checkouts, but checkouts already created still complete if paid; existing Stripe checkout sessions are not revoked.\n\nThe wait after enabling is based on the longest STORAGE_FEED_URL_TTL (feed_url_ttl_bound) this install has used. To shorten it, roll every replica to the shorter TTL first, wait for links issued under the old bound to expire, then lower the setting.",
   "settings.signupMode": "Who can create an account",
   "settings.signupOpen": "Anyone with an email address",
   "settings.signupLicensedOnly": "Only emails that hold a license",
-  "settings.signupModeDesc":
-    "Restricting sign-ups also stops the login-code endpoint from mailing strangers. People who already have an account can always sign in.",
+  "settings.signupModeDesc": "Also blocks login codes to unknown email addresses; existing accounts can still log in.",
   "settings.emailTemplates": "Email Templates",
   "settings.reminderDayOne": "{n} day",
   "settings.reminderDayMany": "{n} days",
@@ -903,9 +905,8 @@ const en = {
   "settings.reminderDaysDefaultTag": "(default)",
   "settings.autoEmails": "Automated emails",
   "settings.autoEmailsDesc":
-    "Choose which emails Keygate sends to customers on its own. Turn off any you'd rather send yourself; those marked webhook also fire a webhook event your system can act on.",
-  "settings.autoEmailsAlways":
-    "Always sent: login codes, invitations, license delivery emails, and anything you send by hand (such as Resend).",
+    "Turn off automated emails you do not need; emails marked with a webhook still trigger the corresponding event.",
+  "settings.autoEmailsAlways": "Login codes, invitations, license delivery, and manually sent emails are always sent.",
   "settings.autoEmailsGroup.reminders": "Reminders",
   "settings.autoEmailsGroup.status": "License status",
   "settings.autoEmailsGroup.billing": "Billing",
@@ -1551,27 +1552,26 @@ const en = {
     "While no signing key is active, releases will be published without signatures. Sparkle and Tauri apps will not install them.",
   "updateSettings.allowUnsigned": "Allow unsigned",
   "updateSettings.channel": "Channel",
-  "updateSettings.channelHint":
-    "For the Sparkle and Tauri addresses. A channel also receives the more stable ones, so beta apps get stable releases too.",
+  "updateSettings.channelHint": "For Sparkle and Tauri; beta also receives stable releases.",
   "updateSettings.baseUrlWarning":
-    "BASE_URL is set to {url}, an address only this machine can reach, so apps elsewhere cannot use these URLs. Set BASE_URL to the address your users' apps reach this server at, then restart Keygate.",
+    "BASE_URL is {url}, which is only reachable from this machine. Change it to an address clients can reach and restart Keygate.",
   "updateSettings.sparkleField": "SUFeedURL in Info.plist",
   "updateSettings.sparkleHint": "Set {field} to the version you publish here, such as 1.2.0.",
   "updateSettings.tauriField": "Endpoint in tauri.conf.json",
   "updateSettings.tauriHint": "One address for every platform: Tauri fills in {target} and {arch}.",
   "updateSettings.veloField": "Base URL for UpdateManager",
   "updateSettings.veloHint":
-    "One base URL for every channel. Velopack reads the channel the app was packed with: the default channel reads stable, {betaCmd} reads beta. Publish under the same version you pass to {versionCmd}.",
+    "All channels share one URL. The default reads stable; apps packed with {betaCmd} read beta. Publish with the same version as {versionCmd}.",
   "updateSettings.veloHintChannel":
-    "Velopack apps packed with {channelCmd} receive {channel} builds; the base URL stays the same. Publish under the same version you pass to {versionCmd}.",
-  "updateSettings.gatedNote":
-    "These feeds answer only requests that carry a license: add the signed token from activate or verify as {token} to the address, or send it in an {header} header. Velopack SDKs other than C# drop the query string, so they need the header.",
-  "updateSettings.publicNote":
-    "These feeds are public. Trust comes from the signature on each download, not from the address being secret.",
+    "Apps packed with {channelCmd} receive {channel} builds on the same URL; publish with the same version as {versionCmd}.",
+  "updateSettings.gatedNote": "These update feeds require a license token. For Velopack, use the {header} header.",
+  "updateSettings.gatedNoteDetails":
+    "Send the signed token from activate or verify as the license_token query parameter or in the X-License-Token header. Velopack SDKs other than C# drop query parameters, so the header is recommended.",
+  "updateSettings.publicNote": "Public feeds are secured by per-file signatures, not by keeping the URL secret.",
   "updateSettings.changeAccess": "Change who can download",
   "updateSettings.anyone": "Anyone with the feed URL",
   "updateSettings.anyoneDesc":
-    "Simple, and safe because every download is signed. Customers whose update period has ended can still install new versions.",
+    "Every download is signed; customers whose update period has ended can still install new releases.",
   "updateSettings.publicBlockedOne": "Not available while {plans} sells an update period or renewals.",
   "updateSettings.publicBlockedMany": "Not available while {plans} sell an update period or renewals.",
   "updateSettings.editPlans": "Edit plans",
@@ -1586,9 +1586,9 @@ const en = {
   "updateSettings.confirmGateTitle": "Require a license for updates?",
   "updateSettings.confirmPublicTitle": "Make the update feeds public?",
   "updateSettings.confirmGateDesc":
-    "Installed copies stop seeing updates unless their updater sends a license. Ship an app version that sends one first, and switch once most users have it.",
+    "Installed updaters that do not send a license will stop receiving updates. Ship an app version that sends one first, and switch after users upgrade.",
   "updateSettings.confirmPublicDesc":
-    "Anyone with a feed URL can then download new releases, including customers whose update period has ended.",
+    "After switching, anyone with the feed URL can download new releases, including customers whose update period has ended.",
   "updateSettings.requireLicense": "Require a license",
   "updateSettings.makePublic": "Make public",
   "updateSettings.noStableTitle": "No published stable release yet",
@@ -1640,14 +1640,14 @@ const en = {
   "updateSettings.toastKeyRotated": "Signing key rotated",
   "updateSettings.rotateTitle": "Rotate signing key?",
   "updateSettings.rotateDesc":
-    "New keypair generated. Old key is preserved in history but inactive. Existing installs with only the old public key embedded will fail to verify new releases.",
+    "After rotation, installed apps that only embed the old public key cannot verify new releases. The old key stays in history.",
   "updateSettings.auditReason": "Reason (audit log)",
   "updateSettings.rotatePlaceholder": "Routine rotation; no key compromise.",
   "updateSettings.rotating": "Rotating...",
   "updateSettings.toastKeyDeactivated": "Signing key deactivated",
   "updateSettings.deactivateTitle": "Deactivate signing key?",
   "updateSettings.deactivateDesc":
-    'Already-published releases keep their signatures. New releases cannot be published until you generate a new key, unless "Block publishing without a signing key" is off for the product. Then they ship unsigned, and Sparkle and Tauri apps will not install them.',
+    "New releases cannot be published until you generate a new key, unless unsigned publishing is allowed. Sparkle and Tauri will not install unsigned updates; already-published releases are unaffected.",
   "updateSettings.deactivatePlaceholder": "Why are you deactivating?",
   "updateSettings.deactivating": "Deactivating...",
   "releases.badgeDraft": "draft",

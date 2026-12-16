@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, Copy, Download, KeyRound, Plus, RotateCw, Trash2 } from "lucide-react"
 import { Fragment, type ReactNode, useState } from "react"
 import { Link } from "react-router-dom"
+import { HelpTip } from "@/components/help-tip"
 import { ProductSelect } from "@/components/product-select"
 import { showToast } from "@/components/toast"
 import {
@@ -297,10 +298,10 @@ function FeedURLsSection({ product, onOpenAccess }: { product: Product; onOpenAc
 
       <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
         {product.feed_license_required ? (
-          rich(t("updateSettings.gatedNote"), {
-            token: <code>license_token</code>,
-            header: <code>X-License-Token</code>,
-          })
+          <span className="inline-flex items-start gap-1.5">
+            <span>{rich(t("updateSettings.gatedNote"), { header: <code>X-License-Token</code> })}</span>
+            <HelpTip text={t("updateSettings.gatedNoteDetails")} />
+          </span>
         ) : (
           <>
             {t("updateSettings.publicNote")}{" "}

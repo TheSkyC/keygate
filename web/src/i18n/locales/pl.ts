@@ -897,12 +897,16 @@ const pl = {
   "settings.maintenance": "Okresy serwisowe",
   "settings.maintenanceEnabled": "Włącz funkcje okresu serwisowego",
   "settings.maintenanceDesc":
-    "Ograniczone okresy aktualizacji, odnowienia, bramkowane kanały aktualizacji i ręczne terminy odcięcia pozostają odmawiane, dopóki to nie jest włączone. Włącz tylko po tym, jak każda replika działa na wersji z tym ustawieniem; starsze repliki zignorowałyby termin odcięcia i serwowałyby nowsze wydania. Wyłączenie tego zatrzymuje nowe ograniczone licencje i nowe płatności za odnowienie; płatność za odnowienie już otwarta w Stripe wciąż zostanie zrealizowana, jeśli zostanie zapłacona, bo wydłuża okres, który licencja już ma. Wyłącz to ponownie przed powrotem do wersji bez tego ustawienia. Czas oczekiwania po zabramkowaniu kanału jest mierzony względem najdłuższego STORAGE_FEED_URL_TTL, jakiego ta instalacja była znana używać (ustawienie feed_url_ttl_bound): aby go skrócić, przenieś najpierw każdą replikę na krótszy TTL, odczekaj, aż linki podpisane pod starym wygasną, a potem zmniejsz to ustawienie.",
+    "Włącz, aby sprzedawać okresy utrzymania i odnowienia oraz ograniczać pobieranie aktualizacji; wyłączenie zatrzymuje tylko nowe wydania i nie unieważnia istniejących płatności.",
+  "settings.maintenanceDeployHint":
+    "Przed włączeniem zaktualizuj wszystkie repliki; przed wycofaniem zmian najpierw wyłącz funkcję.",
+  "settings.maintenanceDetails":
+    "Wyłączenie zatrzymuje wydawanie nowych licencji z ograniczonym okresem utrzymania i nowe płatności odnowienia, ale utworzone już płatności nadal zostaną zrealizowane po opłaceniu; istniejące sesje płatności Stripe nie są unieważniane.\n\nCzas oczekiwania po włączeniu zależy od najdłuższego STORAGE_FEED_URL_TTL (feed_url_ttl_bound) użytego w tej instalacji. Aby go skrócić, najpierw ustaw krótszy TTL na wszystkich replikach, poczekaj, aż wygasną linki wydane z poprzednim górnym ograniczeniem, a potem obniż ustawienie.",
   "settings.signupMode": "Kto może utworzyć konto",
   "settings.signupOpen": "Każdy z adresem e-mail",
   "settings.signupLicensedOnly": "Tylko adresy e-mail posiadające licencję",
   "settings.signupModeDesc":
-    "Ograniczenie rejestracji zatrzymuje też wysyłanie kodów logowania do osób postronnych. Osoby, które już mają konto, mogą zawsze się zalogować.",
+    "Blokuje też kody logowania wysyłane na nieznane adresy; istniejące konta nadal mogą się logować.",
   "settings.emailTemplates": "Szablony e-maili",
   "settings.reminderDayOne": "{n} dzień",
   "settings.reminderDayMany": "{n} dni",
@@ -925,9 +929,9 @@ const pl = {
   "settings.reminderDaysDefaultTag": "(domyślne)",
   "settings.autoEmails": "Automatyczne e-maile",
   "settings.autoEmailsDesc":
-    "Wybierz, które e-maile Keygate wysyła klientom samodzielnie. Wyłącz te, które chcesz wysyłać sam; te oznaczone jako webhook wywołują też zdarzenie webhooka, na które może zareagować Twój system.",
+    "Wyłącz niepotrzebne automatyczne e-maile; e-maile oznaczone webhookiem nadal wyzwalają odpowiednie zdarzenie.",
   "settings.autoEmailsAlways":
-    "Zawsze wysyłane: kody logowania, zaproszenia, e-maile z dostarczeniem licencji i wszystko, co wysyłasz ręcznie (np. Wyślij ponownie).",
+    "Kody logowania, zaproszenia, e-maile z licencją i wiadomości wysyłane ręcznie są zawsze wysyłane.",
   "settings.autoEmailsGroup.reminders": "Przypomnienia",
   "settings.autoEmailsGroup.status": "Status licencji",
   "settings.autoEmailsGroup.billing": "Rozliczenia",
@@ -1581,27 +1585,26 @@ const pl = {
     "Dopóki żaden klucz podpisujący nie jest aktywny, wydania będą publikowane bez podpisów. Aplikacje Sparkle i Tauri nie będą ich instalować.",
   "updateSettings.allowUnsigned": "Zezwól na niepodpisane",
   "updateSettings.channel": "Kanał",
-  "updateSettings.channelHint":
-    "Dla adresów Sparkle i Tauri. Kanał otrzymuje też te bardziej stabilne, więc aplikacje beta otrzymują również wydania stabilne.",
+  "updateSettings.channelHint": "Dla Sparkle i Tauri; kanał beta otrzymuje też wydania stable.",
   "updateSettings.baseUrlWarning":
-    "BASE_URL jest ustawiony na {url}, adres dostępny tylko z tej maszyny, więc aplikacje gdzie indziej nie mogą z niego korzystać. Ustaw BASE_URL na adres, pod którym aplikacje Twoich użytkowników mogą dotrzeć do tego serwera, a potem uruchom Keygate ponownie.",
+    "BASE_URL to {url}, adres dostępny tylko z tej maszyny. Zmień go na adres dostępny dla klientów i uruchom Keygate ponownie.",
   "updateSettings.sparkleField": "SUFeedURL w Info.plist",
   "updateSettings.sparkleHint": "Ustaw {field} na wersję, którą publikujesz tutaj, np. 1.2.0.",
   "updateSettings.tauriField": "Endpoint w tauri.conf.json",
   "updateSettings.tauriHint": "Jeden adres dla każdej platformy: Tauri wypełnia {target} i {arch}.",
   "updateSettings.veloField": "Base URL dla UpdateManager",
   "updateSettings.veloHint":
-    "Jeden base URL dla każdego kanału. Velopack odczytuje kanał, z jakim aplikacja została spakowana: domyślny kanał odczytuje stable, {betaCmd} odczytuje beta. Publikuj pod tą samą wersją, którą przekazujesz do {versionCmd}.",
+    "Wszystkie kanały współdzielą jeden adres. Domyślny odczytuje stable, a spakowane z {betaCmd} — beta. Publikuj z tą samą wersją co {versionCmd}.",
   "updateSettings.veloHintChannel":
-    "Aplikacje Velopack spakowane z {channelCmd} otrzymują wydania {channel}; base URL się nie zmienia. Publikuj pod tą samą wersją, którą przekazujesz do {versionCmd}.",
-  "updateSettings.gatedNote":
-    "Te kanały odpowiadają tylko żądaniom z licencją: dodaj podpisany token z activate lub verify jako {token} do adresu, albo wyślij go w nagłówku {header}. SDK Velopack inne niż C# odrzucają parametry zapytania, więc potrzebują nagłówka.",
-  "updateSettings.publicNote":
-    "Te kanały są publiczne. Zaufanie wynika z podpisu na każdym pobraniu, nie z tajności adresu.",
+    "Aplikacje spakowane z {channelCmd} otrzymują wydania {channel} pod tym samym adresem; publikuj z tą samą wersją co {versionCmd}.",
+  "updateSettings.gatedNote": "Te kanały aktualizacji wymagają tokenu licencji. W Velopack użyj nagłówka {header}.",
+  "updateSettings.gatedNoteDetails":
+    "Wyślij podpisany token z activate lub verify jako parametr zapytania license_token albo w nagłówku X-License-Token. SDK Velopack inne niż C# odrzucają parametry zapytania, dlatego zalecany jest nagłówek.",
+  "updateSettings.publicNote": "Publiczne kanały są zabezpieczone podpisami plików, a nie tajnością adresu.",
   "updateSettings.changeAccess": "Zmień, kto może pobierać",
   "updateSettings.anyone": "Każdy, kto ma adres kanału",
   "updateSettings.anyoneDesc":
-    "Proste i bezpieczne, bo każde pobranie jest podpisane. Klienci, których okres aktualizacji się zakończył, wciąż mogą instalować nowe wersje.",
+    "Każde pobranie jest podpisane; klienci z zakończonym okresem aktualizacji nadal mogą instalować nowe wydania.",
   "updateSettings.publicBlockedOne": "Niedostępne, podczas gdy {plans} sprzedaje okres aktualizacji lub odnowienia.",
   "updateSettings.publicBlockedMany": "Niedostępne, podczas gdy {plans} sprzedają okres aktualizacji lub odnowienia.",
   "updateSettings.editPlans": "Edytuj plany",
@@ -1616,9 +1619,9 @@ const pl = {
   "updateSettings.confirmGateTitle": "Wymagać licencji dla aktualizacji?",
   "updateSettings.confirmPublicTitle": "Udostępnić kanały aktualizacji publicznie?",
   "updateSettings.confirmGateDesc":
-    "Zainstalowane kopie przestają widzieć aktualizacje, jeśli ich updater nie wysyła licencji. Wydaj najpierw wersję aplikacji, która ją wysyła, i przełącz, gdy większość użytkowników ją już ma.",
+    "Zainstalowane aktualizatory, które nie wysyłają licencji, przestaną otrzymywać aktualizacje. Najpierw wydaj wersję, która ją wysyła, i przełącz po aktualizacji użytkowników.",
   "updateSettings.confirmPublicDesc":
-    "Każdy z adresem kanału może następnie pobierać nowe wydania, w tym klienci, których okres aktualizacji się zakończył.",
+    "Po przełączeniu każdy, kto ma adres kanału, może pobierać nowe wydania, w tym klienci z zakończonym okresem aktualizacji.",
   "updateSettings.requireLicense": "Wymagaj licencji",
   "updateSettings.makePublic": "Udostępnij publicznie",
   "updateSettings.noStableTitle": "Brak opublikowanego stabilnego wydania",
@@ -1670,14 +1673,14 @@ const pl = {
   "updateSettings.toastKeyRotated": "Klucz podpisujący wygenerowany ponownie",
   "updateSettings.rotateTitle": "Wygenerować nowy klucz podpisujący?",
   "updateSettings.rotateDesc":
-    "Nowa para kluczy wygenerowana. Stary klucz zostaje zachowany w historii, ale jest nieaktywny. Istniejące instalacje mające wbudowany tylko stary klucz publiczny nie zweryfikują nowych wydań.",
+    "Po rotacji zainstalowane aplikacje z wbudowanym tylko starym kluczem publicznym nie zweryfikują nowych wydań. Stary klucz pozostaje w historii.",
   "updateSettings.auditReason": "Przyczyna (dziennik zdarzeń)",
   "updateSettings.rotatePlaceholder": "Rutynowa wymiana; brak naruszenia bezpieczeństwa klucza.",
   "updateSettings.rotating": "Generowanie nowego...",
   "updateSettings.toastKeyDeactivated": "Klucz podpisujący dezaktywowany",
   "updateSettings.deactivateTitle": "Dezaktywować klucz podpisujący?",
   "updateSettings.deactivateDesc":
-    "Już opublikowane wydania zachowują swoje podpisy. Nowych wydań nie można opublikować, dopóki nie wygenerujesz nowego klucza, chyba że opcja „Blokuj publikację bez klucza podpisującego” jest wyłączona dla tego produktu. Wtedy są wydawane niepodpisane, a aplikacje Sparkle i Tauri nie będą ich instalować.",
+    "Nowych wydań nie można publikować do wygenerowania nowego klucza, chyba że dozwolona jest publikacja niepodpisana. Sparkle i Tauri nie zainstalują niepodpisanych aktualizacji; już opublikowane wydania pozostają bez zmian.",
   "updateSettings.deactivatePlaceholder": "Dlaczego dezaktywujesz?",
   "updateSettings.deactivating": "Dezaktywowanie...",
   "releases.badgeDraft": "szkic",

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUpCircle, Check, RefreshCw, Send, Shield, Trash2, UserPlus } from "lucide-react"
 import { type SetStateAction, useEffect, useState } from "react"
+import { HelpTip } from "@/components/help-tip"
 import { DEFAULT_REMINDER_DAYS, ReminderDaysInput } from "@/components/reminder-days-input"
 import { showToast } from "@/components/toast"
 import {
@@ -665,8 +666,10 @@ export default function SettingsPage() {
                   className="h-4 w-4 rounded border-input accent-primary"
                 />
                 <Label htmlFor="maintenance-features">{t("settings.maintenanceEnabled")}</Label>
+                <HelpTip text={t("settings.maintenanceDetails")} />
               </div>
               <p className="text-xs text-muted-foreground">{t("settings.maintenanceDesc")}</p>
+              <p className="text-xs text-amber-700 dark:text-amber-400">{t("settings.maintenanceDeployHint")}</p>
             </CardContent>
           </Card>
         </TabsContent>
