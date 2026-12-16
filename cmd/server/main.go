@@ -1175,6 +1175,9 @@ func main() {
 		licWrite.GET("/licenses/:id/key", adminH.RevealLicenseKey)
 		licWrite.PUT("/licenses/:id/key", adminH.ChangeLicenseKey)
 		licWrite.POST("/licenses/:id/rotate-key", adminH.RotateLicenseKey)
+		// Fills an empty contact address. It never replaces an address
+		// already on the licence.
+		licWrite.PATCH("/licenses/:id/email", adminH.SetLicenseEmail)
 		// Mails the key to the address on the licence, for a send
 		// that never arrived. Recipient is not caller-supplied.
 		licWrite.POST("/licenses/:id/resend-email", adminH.ResendLicenseEmail)

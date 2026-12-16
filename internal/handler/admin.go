@@ -2783,6 +2783,17 @@ func (h *AdminHandler) GetLicense(c *gin.Context) {
 	if !requireKeyProductScope(c, l.ProductID) {
 		return
 	}
+	out, err := h.licenseDetail(c, l)
+	if err != nil {
+		response.Internal(c, err)
+		return
+	}
+	response.OK(c, out)
+}
+
+// licenseDetail builds the detail shape shared by GetLicense and the
+// endpoints that update one field and return the refreshed licence.
+func (h *AdminHandler) licenseDetail(c *gin.Context, l *model.License) (licenseWithHint, error) {
 	// The licence's own fields stay at the top level — clients read
 	// .plan_id and .status straight off this object, and the only
 	// deliberate break here is that license_key is gone. The hint
@@ -2790,8 +2801,7 @@ func (h *AdminHandler) GetLicense(c *gin.Context) {
 	// away via RevealLicenseKey.
 	model.FillLimits(l)
 	if err := h.Store.FillMemberEmails(c, l.Activations); err != nil {
-		response.Internal(c, err)
-		return
+		return licenseWithHint{}, err
 	}
 	out := licenseWithHint{License: l, KeyUsable: true}
 	out.LicenseKeyPrefix, out.LicenseKeyHint = h.licenseKeyHint(l)
@@ -2799,7 +2809,7 @@ func (h *AdminHandler) GetLicense(c *gin.Context) {
 	if err := service.LicenseUsable(l); err != nil {
 		out.KeyUsable, out.KeyUnusableReason = false, apperrCode(err)
 	}
-	response.OK(c, out)
+	return out, nil
 }
 
 func (h *AdminHandler) CreateLicense(c *gin.Context) {
