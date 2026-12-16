@@ -4,6 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useI18n } from "@/i18n"
 import { RiskCasesTab } from "./cases"
 import { RiskEventsTab } from "./events"
+import { RiskGuardrailsTab } from "./guardrails"
 import { RiskNetworkTab } from "./network"
 import { RiskOverviewTab } from "./overview"
 import { RiskPoliciesTab } from "./policies"
@@ -35,6 +36,7 @@ export default function RiskCenterPage() {
           <TabsTrigger value="events">{t("risk.tab.events")}</TabsTrigger>
           <TabsTrigger value="cases">{t("risk.tab.cases")}</TabsTrigger>
           <TabsTrigger value="policies">{t("risk.tab.policies")}</TabsTrigger>
+          <TabsTrigger value="guardrails">{t("risk.tab.guardrails")}</TabsTrigger>
           <TabsTrigger value="network">{t("risk.tab.network")}</TabsTrigger>
           <TabsTrigger value="profiles">{t("risk.tab.profiles")}</TabsTrigger>
         </TabsList>
@@ -49,6 +51,9 @@ export default function RiskCenterPage() {
         </TabsContent>
         <TabsContent value="policies" className="mt-4">
           <RiskPoliciesTab productId={productId} />
+        </TabsContent>
+        <TabsContent value="guardrails" className="mt-4">
+          <RiskGuardrailsTab productId={productId} />
         </TabsContent>
         <TabsContent value="network" className="mt-4">
           <RiskNetworkTab productId={productId} />

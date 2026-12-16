@@ -747,6 +747,24 @@ export const admin = {
   revokeRiskRestriction: (id: string, reason: string) =>
     del<RiskRestriction>(`/admin/risk/restrictions/${encodeURIComponent(id)}`, { reason }),
 
+  listRiskGuardrails: (params?: { product_id?: string; plan_id?: string; license_id?: string }) =>
+    get<RiskGuardrailList>(`/admin/risk/guardrails?${listQuery(params)}`),
+  upsertRiskGuardrail: (data: RiskGuardrailInput) => put<RiskGuardrail>("/admin/risk/guardrails", data),
+  deleteRiskGuardrail: (scopeType: RiskScopeType, scopeId: string) =>
+    del<{ deleted: boolean }>(`/admin/risk/guardrails?${listQuery({ scope_type: scopeType, scope_id: scopeId })}`),
+  listRiskEscalations: (params?: {
+    product_id?: string
+    subject_type?: "license" | "ip" | "device"
+    subject_id?: string
+    rule_key?: string
+    operation?: string
+    active_only?: "true" | "false"
+    limit?: number
+    offset?: number
+  }) => get<Paged<{ escalations: RiskEscalationState[] }>>(`/admin/risk/escalations?${listQuery(params)}`),
+  resetRiskEscalation: (data: RiskEscalationResetInput) =>
+    post<{ reset: boolean; restriction_revoked: boolean }>("/admin/risk/escalations/reset", data),
+
   getRiskIPProfile: (ip: string, productId?: string) =>
     get<RiskIPProfileDetail>(`/admin/risk/ips/${encodeURIComponent(ip)}?${listQuery({ product_id: productId })}`),
   getRiskDeviceProfile: (ref: string, productId: string) =>
@@ -1480,6 +1498,75 @@ export interface RiskRestrictionInput {
   duration_seconds?: number
 }
 
+export interface RiskGuardrail {
+  scope_type: RiskScopeType
+  scope_id: string
+  protect_inactive: boolean
+  new_license_protection_minutes: number
+  max_auto_duration_minutes: number
+  allow_manual_override: boolean
+  updated_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RiskGuardrailInput {
+  scope_type: RiskScopeType
+  scope_id: string
+  protect_inactive: boolean
+  new_license_protection_minutes: number
+  max_auto_duration_minutes: number
+  allow_manual_override: boolean
+}
+
+export interface RiskGuardrailList {
+  guardrails: RiskGuardrail[]
+  effective: RiskGuardrail
+  defaults: RiskGuardrail
+  scopes: RiskScopeType[]
+}
+
+export interface RiskEscalationState {
+  subject_type: "license" | "ip" | "device"
+  subject_id: string
+  rule_key: string
+  operation: string
+  policy_id?: string
+  policy_version_id?: string
+  tier: number
+  violation_count: number
+  window_started_at: string
+  last_triggered_at: string
+  reset_at: string
+  last_decision: RiskDecision
+  last_action: string
+  active_restriction_id?: string
+  active_until?: string
+  updated_at: string
+}
+
+export interface RiskEscalationResetInput {
+  subject_type: "license" | "ip" | "device"
+  subject_id: string
+  rule_key: string
+  operation: string
+  reason: string
+  revoke_restriction: boolean
+}
+
+export interface RiskEscalationSummary {
+  active_states: number
+  transitions_24h: number
+  guardrail_downgrades_24h: number
+  guardrail_downgrade_rate: number
+  auto_restrictions_24h: number
+  active_auto_restrictions: number
+  revoked_auto_restrictions: number
+  closed_events_7d: number
+  dismissed_events_7d: number
+  dismissal_rate: number
+}
+
 export interface RiskCase {
   id: string
   product_id?: string
@@ -1661,6 +1748,7 @@ export interface RiskOverview {
   top_ips: RiskIPProfile[]
   top_rules: RiskTopRule[]
   recent_events: RiskEvent[]
+  escalation_summary?: RiskEscalationSummary
 }
 
 export interface RiskRuleMatch {
