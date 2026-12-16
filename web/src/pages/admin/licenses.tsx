@@ -509,10 +509,10 @@ export default function LicensesPage() {
               <DataTable>
                 <DataTableHeader>
                   <DataTableRow>
+                    <DataTableHead>{t("licenses.licenseKey")}</DataTableHead>
                     <DataTableSortHead sort={srt} column="email">
                       {t("common.email")}
                     </DataTableSortHead>
-                    <DataTableHead>{t("licenses.licenseKey")}</DataTableHead>
                     <DataTableSortHead sort={srt} column="product">
                       {t("common.product")}
                     </DataTableSortHead>
@@ -550,13 +550,13 @@ export default function LicensesPage() {
                   )}
                   {licenses.map((lic) => (
                     <DataTableRow key={lic.id}>
-                      <DataTableCell className="font-medium">
-                        {lic.email || <span className="text-muted-foreground">{t("licenses.noEmail")}</span>}
-                      </DataTableCell>
                       <DataTableCell>
                         <code className="text-xs bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">
                           {maskKey(data?.license_key_hints?.[lic.id], data?.license_key_prefixes?.[lic.id])}
                         </code>
+                      </DataTableCell>
+                      <DataTableCell className="font-medium">
+                        {lic.email || <span className="text-muted-foreground">{t("licenses.noEmail")}</span>}
                       </DataTableCell>
                       <DataTableCell className="text-muted-foreground">{lic.product?.name || "-"}</DataTableCell>
                       <DataTableCell className="text-muted-foreground">{lic.plan?.name || "-"}</DataTableCell>

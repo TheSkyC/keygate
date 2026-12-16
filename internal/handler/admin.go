@@ -2726,10 +2726,14 @@ var licenseSortColumns = map[string]sortCol{
 	// column sends asc for the same reason; leaving the two disagreeing
 	// would mean a direct API caller got the opposite answer.
 	"valid_until": {Expr: "license.valid_until"},
-	"email":       {Expr: "lower(license.email)"}, // case-insensitive, like every email lookup
-	"status":      {Expr: "license.status"},
-	"product":     {Expr: "product.name"},
-	"plan":        {Expr: "plan.name"},
+	// Empty email is "no email", not the alphabetically first value:
+	// converting it to NULL makes the shared NULLS LAST rule keep it at
+	// the end in both directions. lower() matches the case-insensitive
+	// email lookups elsewhere.
+	"email":   {Expr: "NULLIF(lower(license.email), '')"},
+	"status":  {Expr: "license.status"},
+	"product": {Expr: "product.name"},
+	"plan":    {Expr: "plan.name"},
 }
 
 func (h *AdminHandler) ListLicenses(c *gin.Context) {

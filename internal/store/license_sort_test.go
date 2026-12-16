@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,9 +10,9 @@ import (
 	"github.com/tabloy/keygate/internal/store"
 )
 
-// Six licenses on one product, sharing a created_at so the order is
-// decided entirely by the tiebreaker, plus a spread of emails and
-// expiry dates (two of which are absent) to sort by.
+// Seven licenses on one product, sharing a created_at so the order is
+// decided entirely by the tiebreaker, plus a spread of emails (including
+// an empty one and mixed case) and expiry dates (two of which are absent).
 func seedSortableLicenses(t *testing.T, s *store.Store, ctx context.Context) (productID string, ids []string) {
 	t.Helper()
 	suffix := time.Now().Format("150405.000000")
@@ -34,12 +35,13 @@ func seedSortableLicenses(t *testing.T, s *store.Store, ctx context.Context) (pr
 		email string
 		until *time.Time
 	}{
-		{"e-" + suffix + "@example.com", ptr(shared.Add(72 * time.Hour))},
+		{"E-" + suffix + "@Example.com", ptr(shared.Add(72 * time.Hour))},
 		{"c-" + suffix + "@example.com", nil},
 		{"a-" + suffix + "@example.com", ptr(shared.Add(24 * time.Hour))},
 		{"f-" + suffix + "@example.com", nil},
 		{"b-" + suffix + "@example.com", ptr(shared.Add(48 * time.Hour))},
 		{"d-" + suffix + "@example.com", ptr(shared.Add(96 * time.Hour))},
+		{"", ptr(shared.Add(120 * time.Hour))},
 	}
 	for i, r := range rows {
 		lic := &model.License{
@@ -75,7 +77,7 @@ func listSorted(t *testing.T, s *store.Store, ctx context.Context, productID str
 // same row turns up on two pages and another turns up on none.
 //
 // This is the end-to-end half of the check and it is the weaker one:
-// Postgres will return six tied rows consistently whether or not the
+// Postgres will return tied rows consistently whether or not the
 // tiebreaker is there, so this passing proves the query runs, not that
 // the order is total. TestApplySortAlwaysAppendsTheTiebreaker asserts
 // the guarantee itself, against the generated SQL.
@@ -171,26 +173,46 @@ func TestListLicensesSortsNullsLast(t *testing.T) {
 	}
 }
 
-// Ascending and descending have to be genuine opposites, not the same
-// list with the arrow flipped.
-func TestListLicensesSortDirection(t *testing.T) {
+// Email ordering uses the same NULLIF expression as the license list.
+// Addresses are case-insensitive, ascending and descending reverse one
+// another, and an empty address stays at the end in both directions.
+func TestListLicensesSortsEmailCaseInsensitivelyWithEmptyLast(t *testing.T) {
 	s := setupTestDB(t)
 	defer s.Close()
 	ctx := context.Background()
 	productID, ids := seedSortableLicenses(t, s, ctx)
 
-	asc := listSorted(t, s, ctx, productID, store.Sort{Expr: "license.email"}, len(ids), 0)
-	desc := listSorted(t, s, ctx, productID, store.Sort{Expr: "license.email", Desc: true}, len(ids), 0)
+	const expr = "NULLIF(lower(license.email), '')"
+	asc := listSorted(t, s, ctx, productID, store.Sort{Expr: expr}, len(ids), 0)
+	desc := listSorted(t, s, ctx, productID, store.Sort{Expr: expr, Desc: true}, len(ids), 0)
 	if len(asc) != len(ids) || len(desc) != len(ids) {
 		t.Fatalf("got %d asc / %d desc rows, want %d each", len(asc), len(desc), len(ids))
 	}
-	for i := 1; i < len(asc); i++ {
-		if asc[i-1].Email > asc[i].Email {
-			t.Errorf("ascending: %q comes before %q", asc[i-1].Email, asc[i].Email)
+	if asc[len(asc)-1].Email != "" || desc[len(desc)-1].Email != "" {
+		t.Fatalf("empty email is not last in both directions: asc last %q, desc last %q",
+			asc[len(asc)-1].Email, desc[len(desc)-1].Email)
+	}
+	for _, ordered := range []struct {
+		name string
+		rows []*model.License
+	}{{"ascending", asc}, {"descending", desc}} {
+		previous := ""
+		for i, l := range ordered.rows {
+			if l.Email == "" {
+				continue
+			}
+			lower := strings.ToLower(l.Email)
+			if ordered.name == "ascending" && i > 0 && previous > lower {
+				t.Errorf("%s: %q comes before %q", ordered.name, previous, lower)
+			}
+			if ordered.name == "descending" && i > 0 && previous < lower {
+				t.Errorf("%s: %q comes before %q", ordered.name, previous, lower)
+			}
+			previous = lower
 		}
 	}
-	for i := range asc {
-		if asc[i].ID != desc[len(desc)-1-i].ID {
+	for i := range asc[:len(asc)-1] {
+		if asc[i].ID != desc[len(desc)-2-i].ID {
 			t.Errorf("descending is not the reverse of ascending at position %d", i)
 			break
 		}

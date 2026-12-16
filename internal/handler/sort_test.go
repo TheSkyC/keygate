@@ -125,32 +125,32 @@ func TestListSortErrorNamesTheColumns(t *testing.T) {
 	}
 }
 
-// Every column the license list advertises has to be one the query can
-// actually order by, and every expression has to be qualified: an
-// unqualified "name" is ambiguous once product and plan are joined.
+// Every column the license list advertises has to resolve to one exact,
+// table-qualified expression. Comparing against the expected map is
+// stronger than rejecting punctuation: the email expression deliberately
+// contains a quoted empty string so NULLIF can turn it into NULL, while
+// every other value remains fixed in source.
 func TestLicenseSortColumnsAreQualified(t *testing.T) {
-	if len(licenseSortColumns) == 0 {
-		t.Fatal("no sortable columns declared for the license list")
+	want := map[string]string{
+		"created_at":  "license.created_at",
+		"valid_until": "license.valid_until",
+		"email":       "NULLIF(lower(license.email), '')",
+		"status":      "license.status",
+		"product":     "product.name",
+		"plan":        "plan.name",
 	}
-	for name, col := range licenseSortColumns {
-		if col.Expr == "" {
-			t.Errorf("sort column %q has no expression", name)
-		}
-		if !strings.Contains(col.Expr, ".") {
-			t.Errorf("sort column %q resolves to %q, which is not table-qualified", name, col.Expr)
-		}
-		// Whatever the map says, it must not be something a caller
-		// could have injected: no spaces, no punctuation beyond the
-		// table qualifier and the parentheses of a function call such
-		// as lower(license.email).
-		for _, r := range col.Expr {
-			if r != '.' && r != '_' && r != '(' && r != ')' && !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') {
-				t.Errorf("sort column %q expression %q contains unexpected character %q", name, col.Expr, r)
-			}
-		}
+	if len(licenseSortColumns) != len(want) {
+		t.Fatalf("license sort columns = %d, want %d", len(licenseSortColumns), len(want))
 	}
-	if _, ok := licenseSortColumns["created_at"]; !ok {
-		t.Error("the license list's default sort column is not in its own allowlist")
+	for name, expr := range want {
+		col, ok := licenseSortColumns[name]
+		if !ok {
+			t.Errorf("license sort column %q is missing", name)
+			continue
+		}
+		if col.Expr != expr {
+			t.Errorf("license sort column %q = %q, want %q", name, col.Expr, expr)
+		}
 	}
 }
 
