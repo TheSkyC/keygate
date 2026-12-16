@@ -1,5 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Ban, Code2, History, ListChecks, Pencil, Play, Plus, SlidersHorizontal, Trash2 } from "lucide-react"
+import {
+  Ban,
+  Code2,
+  Eye,
+  EyeOff,
+  History,
+  LayoutTemplate,
+  ListChecks,
+  Pencil,
+  Play,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react"
 import { useState } from "react"
 import { HelpTip } from "@/components/help-tip"
 import { showToast } from "@/components/toast"
@@ -36,7 +49,9 @@ import {
   type RiskCatalog,
   type RiskMode,
   type RiskPolicy,
+  type RiskPolicyFromTemplateInput,
   type RiskPolicyInput,
+  type RiskPolicyTemplate,
   type RiskPolicyVersion,
   type RiskRule,
   type RiskRuleAction,
@@ -257,6 +272,231 @@ function newRuleDraft(catalog: RiskCatalog | undefined): RuleDraft {
     escalation_reset_after: "24h",
     escalation_tiers: [{ id: nextDraftId("tier"), at: "1", actions: ["notify"], duration: "30m" }],
   }
+}
+
+function templateCopy(t: ReturnType<typeof useI18n>["t"], template: RiskPolicyTemplate) {
+  const nameKey = `risk.template.name.${template.id}` as Parameters<typeof t>[0]
+  const summaryKey = `risk.template.summary.${template.id}` as Parameters<typeof t>[0]
+  const name = t(nameKey)
+  const summary = t(summaryKey)
+  return {
+    name: name === nameKey ? template.name : name,
+    summary: summary === summaryKey ? template.summary : summary,
+  }
+}
+
+function PolicyTemplatesDialog({
+  productId,
+  onClose,
+  onUse,
+}: {
+  productId: string
+  onClose: () => void
+  onUse: (template: RiskPolicyTemplate) => void
+}) {
+  const { t } = useI18n()
+  const [previewID, setPreviewID] = useState<string | null>(null)
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["admin", "risk", "policy-templates"],
+    queryFn: () => admin.listRiskPolicyTemplates(),
+    staleTime: 5 * 60_000,
+  })
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>{t("risk.templatesTitle")}</DialogTitle>
+          <DialogDescription>{t("risk.templatesDesc")}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {isLoading ? (
+            <div className="h-64 animate-pulse rounded-lg bg-muted" />
+          ) : error ? (
+            <p className="text-sm text-destructive">{riskErrorText(error, t)}</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(data?.templates || []).map((template) => {
+                const copy = templateCopy(t, template)
+                const previewing = previewID === template.id
+                return (
+                  <div key={template.id} className="rounded-lg border p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-semibold">{copy.name}</h3>
+                        <p className="mt-1 text-xs text-muted-foreground">{copy.summary}</p>
+                      </div>
+                      <Badge className="shrink-0 bg-slate-100 text-slate-700">{label(t, "mode", template.mode)}</Badge>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-1">
+                      {template.rules.map((rule) => (
+                        <code key={rule.rule_key} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                          {rule.rule_key}
+                        </code>
+                      ))}
+                    </div>
+                    {previewing && (
+                      <pre className="mt-3 max-h-52 overflow-auto rounded-md bg-muted p-3 text-[11px]">
+                        {prettyJSON(template.rules)}
+                      </pre>
+                    )}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" onClick={() => setPreviewID(previewing ? null : template.id)}>
+                        {previewing ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        {previewing ? t("risk.hidePreview") : t("risk.preview")}
+                      </Button>
+                      <Button size="sm" onClick={() => onUse(template)}>
+                        <Plus className="h-3.5 w-3.5" /> {t("risk.useTemplate")}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </DialogBody>
+        {productId && (
+          <DialogFooter>
+            <span className="text-xs text-muted-foreground">{t("risk.templateProductDefault")}</span>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PolicyFromTemplateDialog({
+  template,
+  productId,
+  onClose,
+}: {
+  template: RiskPolicyTemplate
+  productId: string
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const copy = templateCopy(t, template)
+  const [name, setName] = useState(copy.name)
+  const [description, setDescription] = useState(copy.summary)
+  const [scopeType, setScopeType] = useState<RiskScopeType>(productId ? "product" : "system")
+  const [scopeId, setScopeId] = useState(productId)
+  const [enabled, setEnabled] = useState(true)
+  const [priority, setPriority] = useState("0")
+
+  const mut = useMutation({
+    mutationFn: () => {
+      const input: RiskPolicyFromTemplateInput = {
+        template_id: template.id,
+        name: name.trim(),
+        description: description.trim(),
+        scope_type: scopeType,
+        scope_id: scopeType === "system" ? "" : scopeId.trim(),
+        enabled,
+        priority: Number(priority) || 0,
+      }
+      return admin.createRiskPolicyFromTemplate(input)
+    },
+    meta: { ownErrors: true },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "risk"] })
+      showToast(t("risk.policyCreated"), "success")
+      onClose()
+    },
+    onError: (err: Error) => showToast(riskErrorText(err, t), "error"),
+  })
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{t("risk.createFromTemplate")}</DialogTitle>
+          <DialogDescription>{copy.name}</DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>{t("risk.policyName")}</Label>
+                <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("risk.priority")}</Label>
+                <Input
+                  type="number"
+                  min={-1000}
+                  max={1000}
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("risk.scopeType")}</Label>
+                <Select
+                  value={scopeType}
+                  onValueChange={(v) => {
+                    const next = v as RiskScopeType
+                    setScopeType(next)
+                    if (next === "system") setScopeId("")
+                    else if (next === "product" && !scopeId) setScopeId(productId)
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {RISK_SCOPES.map((scope) => (
+                      <SelectItem key={scope} value={scope}>
+                        {label(t, "scope", scope)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t("risk.scopeId")}</Label>
+                <Input
+                  value={scopeId}
+                  disabled={scopeType === "system"}
+                  onChange={(e) => setScopeId(e.target.value)}
+                  placeholder={scopeType === "system" ? "-" : t("risk.scopeIdPlaceholder")}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("risk.description")}</Label>
+              <Textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={1000}
+                className="min-h-20"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  className="h-4 w-4"
+                />
+                {t("risk.policyEnabled")}
+              </label>
+              <Badge className="bg-slate-100 text-slate-700">{t("risk.templateStartsObserve")}</Badge>
+            </div>
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={() => mut.mutate()} disabled={mut.isPending}>
+            <Plus className="h-4 w-4" /> {mut.isPending ? t("risk.saving") : t("risk.createPolicy")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 function PolicyEditorDialog({
@@ -1029,6 +1269,7 @@ function SimulatePolicyDialog({ policy, onClose }: { policy: RiskPolicy; onClose
   const [licenseId, setLicenseId] = useState("")
   const [ip, setIP] = useState("")
   const [deviceRef, setDeviceRef] = useState("")
+  const [clientVersion, setClientVersion] = useState("")
   const [metrics, setMetrics] = useState(prettyJSON(defaultMetricsForPolicy(policy)))
   const [result, setResult] = useState<RiskSimulateResult | null>(null)
 
@@ -1046,6 +1287,7 @@ function SimulatePolicyDialog({ policy, onClose }: { policy: RiskPolicy; onClose
         license_id: licenseId.trim() || undefined,
         ip_address: ip.trim() || undefined,
         device_ref: deviceRef.trim() || undefined,
+        client_version: clientVersion.trim() || undefined,
         metrics: parsed,
       })
     },
@@ -1090,6 +1332,10 @@ function SimulatePolicyDialog({ policy, onClose }: { policy: RiskPolicy; onClose
               <div className="space-y-1">
                 <Label>{t("risk.deviceRefOptional")}</Label>
                 <Input value={deviceRef} onChange={(e) => setDeviceRef(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label>{t("risk.clientVersionOptional")}</Label>
+                <Input value={clientVersion} onChange={(e) => setClientVersion(e.target.value)} placeholder="2.4.1" />
               </div>
             </div>
             <div className="space-y-1">
@@ -1192,6 +1438,8 @@ export function RiskPoliciesTab({ productId }: { productId: string }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [usingTemplate, setUsingTemplate] = useState<RiskPolicyTemplate | null>(null)
   const [editing, setEditing] = useState<RiskPolicy | null>(null)
   const [viewingVersions, setViewingVersions] = useState<RiskPolicy | null>(null)
   const [simulating, setSimulating] = useState<RiskPolicy | null>(null)
@@ -1226,9 +1474,14 @@ export function RiskPoliciesTab({ productId }: { productId: string }) {
             <h3 className="font-semibold">{t("risk.policiesTitle")}</h3>
             <p className="text-sm text-muted-foreground">{t("risk.policiesDesc")}</p>
           </div>
-          <Button onClick={() => setCreating(true)}>
-            <Plus className="h-4 w-4" /> {t("risk.createPolicy")}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setTemplatesOpen(true)}>
+              <LayoutTemplate className="h-4 w-4" /> {t("risk.templates")}
+            </Button>
+            <Button onClick={() => setCreating(true)}>
+              <Plus className="h-4 w-4" /> {t("risk.createPolicy")}
+            </Button>
+          </div>
         </CardContent>
       </Card>
       {error && <p className="text-sm text-destructive">{riskErrorText(error, t)}</p>}
@@ -1353,6 +1606,23 @@ export function RiskPoliciesTab({ productId }: { productId: string }) {
         </CardContent>
       </Card>
 
+      {templatesOpen && (
+        <PolicyTemplatesDialog
+          productId={productId}
+          onClose={() => setTemplatesOpen(false)}
+          onUse={(template) => {
+            setTemplatesOpen(false)
+            setUsingTemplate(template)
+          }}
+        />
+      )}
+      {usingTemplate && (
+        <PolicyFromTemplateDialog
+          template={usingTemplate}
+          productId={productId}
+          onClose={() => setUsingTemplate(null)}
+        />
+      )}
       {creating && (
         <PolicyEditorDialog
           policy={null}

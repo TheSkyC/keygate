@@ -301,6 +301,14 @@ each route requires.
   arbitrary expressions are rejected. A policy version is immutable
   and carries a checksum; metadata-only edits do not create a version,
   while changes to `mode`, `rules` or `note` do.
+- `GET /admin/risk/policy-templates` lists static scenario presets for
+  verification failures, activation bursts, new-license multipoint use,
+  device-transfer bursts, shared NAT compatibility, geo changes and
+  client version drift. `POST /admin/risk/policies/from-template` creates
+  an ordinary versioned policy from one and always starts in `observe`
+  mode; the template ID is audited, and the policy can then be previewed,
+  simulated or edited like any other. Templates do not add a parallel
+  rule system or auto-enable enforcement.
 - The dynamic risk engine **fails open** if its policy cache, rule
   compilation, metric query or restriction lookup fails. This does not
   weaken the existing hard controls: an enabled CIDR allowlist still
@@ -489,6 +497,7 @@ and requires `risk:signal:write` and an `Idempotency-Key` header:
 | `LICENSE_UNDER_REVIEW` | 403 | An active review requirement applies to activation or seat claiming |
 | `PRODUCT_SCOPE_MISMATCH` | 403 | A product-bound key named another product or tried to create a global/system-scope control |
 | `RISK_POLICY_NOT_FOUND` | 404 | Risk policy does not exist |
+| `RISK_POLICY_TEMPLATE_NOT_FOUND` | 404 | Risk policy template does not exist |
 | `RISK_EVENT_NOT_FOUND` | 404 | Risk event does not exist in the caller's scope |
 | `RISK_EVENT_STATE` | 409 | Risk event cannot make the requested transition |
 | `RISK_CASE_NOT_FOUND` | 404 | Risk case does not exist in the caller's scope |
@@ -521,6 +530,7 @@ POST /admin/risk/cases/{id}/notes
 POST /admin/risk/ips/{ip}/actions
 POST /admin/risk/devices/{ref}/actions
 POST /admin/risk/policies
+POST /admin/risk/policies/from-template
 POST /admin/risk/policies/simulate
 POST /admin/risk/escalations/reset
 POST /admin/risk/network-labels

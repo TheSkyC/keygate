@@ -637,6 +637,7 @@ export const admin = {
   // surface. A product-bound API key is still narrowed by the server.
   getRiskOverview: (params?: { product_id?: string }) => get<RiskOverview>(`/admin/risk/overview?${listQuery(params)}`),
   getRiskCatalog: () => get<RiskCatalog>("/admin/risk/catalog"),
+  listRiskPolicyTemplates: () => get<{ templates: RiskPolicyTemplate[] }>("/admin/risk/policy-templates"),
   listRiskEvents: (params?: {
     product_id?: string
     status?: string
@@ -706,6 +707,8 @@ export const admin = {
     get<Paged<{ policies: RiskPolicy[]; catalog?: RiskRuleDefinition[] }>>(`/admin/risk/policies?${listQuery(params)}`),
   getRiskPolicy: (id: string) => get<RiskPolicy>(`/admin/risk/policies/${encodeURIComponent(id)}`),
   createRiskPolicy: (data: RiskPolicyInput) => post<RiskPolicy>("/admin/risk/policies", data),
+  createRiskPolicyFromTemplate: (data: RiskPolicyFromTemplateInput) =>
+    post<RiskPolicy>("/admin/risk/policies/from-template", data),
   updateRiskPolicy: (id: string, data: Partial<RiskPolicyInput>) =>
     patch<RiskPolicy>(`/admin/risk/policies/${encodeURIComponent(id)}`, data),
   deleteRiskPolicy: (id: string) => del<void>(`/admin/risk/policies/${encodeURIComponent(id)}`),
@@ -725,6 +728,7 @@ export const admin = {
     operation?: string
     ip_address?: string
     device_ref?: string
+    client_version?: string
     metrics?: Record<string, unknown>
   }) => post<RiskSimulateResult>("/admin/risk/policies/simulate", data),
 
@@ -1463,6 +1467,26 @@ export interface RiskPolicy {
   created_at: string
   updated_at: string
   active_version?: RiskPolicyVersion
+}
+
+export interface RiskPolicyTemplate {
+  id: string
+  category: string
+  name: string
+  summary: string
+  mode: RiskMode
+  rules: RiskRule[]
+}
+
+export interface RiskPolicyFromTemplateInput {
+  template_id: string
+  name?: string
+  description?: string
+  scope_type: RiskScopeType
+  scope_id?: string
+  enabled?: boolean
+  priority?: number
+  note?: string
 }
 
 export interface RiskPolicyInput {

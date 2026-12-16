@@ -2157,6 +2157,36 @@ const pl = {
   "risk.error.guardrailNotFound": "Nie znaleziono zabezpieczenia.",
   "risk.error.escalationNotFound": "Nie znaleziono stanu drabiny ryzyka.",
   "risk.error.guardrailBlocked": "Aktywne zabezpieczenie blokuje to ograniczenie; podaj powód i jawnie je nadpisz.",
+  "risk.templates": "Szablony",
+  "risk.templatesTitle": "Szablony polityk",
+  "risk.templatesDesc": "Zacznij od gotowego scenariusza i dostosuj go w razie potrzeby.",
+  "risk.preview": "Podgląd",
+  "risk.hidePreview": "Ukryj",
+  "risk.useTemplate": "Użyj szablonu",
+  "risk.templateProductDefault": "Domyślnie wybrany jest bieżący produkt.",
+  "risk.createFromTemplate": "Utwórz z szablonu",
+  "risk.templateStartsObserve": "Zaczyna w trybie obserwacji",
+  "risk.clientVersionOptional": "Wersja klienta (opcjonalnie)",
+  "risk.template.name.verify_failure_burst": "Nagły wzrost błędów weryfikacji",
+  "risk.template.summary.verify_failure_burst": "Obserwuj powtarzające się błędy weryfikacji jednej licencji.",
+  "risk.template.name.activation_burst": "Nagły wzrost aktywacji",
+  "risk.template.summary.activation_burst": "Obserwuj nietypowo intensywne aktywacje jednej licencji.",
+  "risk.template.name.new_license_multipoint": "Nowa licencja z wielu punktów",
+  "risk.template.summary.new_license_multipoint": "Obserwuj nową licencję używaną szybko z wielu adresów IP.",
+  "risk.template.name.device_transfer_burst": "Nagłe przenoszenie urządzeń",
+  "risk.template.summary.device_transfer_burst":
+    "Obserwuj powtarzane zwalnianie urządzeń; polityka przenoszenia nadal egzekwuje limity.",
+  "risk.template.name.ip_verification_failure_burst": "Nagły wzrost błędów z jednego IP",
+  "risk.template.summary.ip_verification_failure_burst":
+    "Obserwuj skoncentrowane błędy weryfikacji z jednego adresu IP.",
+  "risk.template.name.shared_nat_compatibility": "Zgodność ze współdzielonym NAT",
+  "risk.template.summary.shared_nat_compatibility":
+    "Obserwuj wiele licencji z jednego IP, pomijając oznaczone udostępnione i zaufane wyjścia.",
+  "risk.template.name.license_geo_change": "Zmiana lokalizacji licencji",
+  "risk.template.summary.license_geo_change": "Obserwuj jedną licencję pojawiającą się w wielu krajach.",
+  "risk.template.name.client_version_drift": "Opóźnienie wersji klienta",
+  "risk.template.summary.client_version_drift":
+    "Obserwuj klientów poniżej minimalnej lub za najnowszą stabilną wersją.",
 } as const
 
 export default pl

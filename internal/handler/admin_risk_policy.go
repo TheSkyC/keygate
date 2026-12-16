@@ -130,22 +130,19 @@ func (h *AdminRiskHandler) GetPolicy(c *gin.Context) {
 	response.OK(c, p)
 }
 
-func (h *AdminRiskHandler) CreatePolicy(c *gin.Context) {
-	var req struct {
-		Name        string      `json:"name"`
-		Description string      `json:"description"`
-		ScopeType   string      `json:"scope_type"`
-		ScopeID     string      `json:"scope_id"`
-		Enabled     bool        `json:"enabled"`
-		Priority    int         `json:"priority"`
-		Mode        string      `json:"mode"`
-		Rules       []risk.Rule `json:"rules"`
-		Note        string      `json:"note"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "invalid request body")
-		return
-	}
+type riskPolicyCreateRequest struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	ScopeType   string      `json:"scope_type"`
+	ScopeID     string      `json:"scope_id"`
+	Enabled     bool        `json:"enabled"`
+	Priority    int         `json:"priority"`
+	Mode        string      `json:"mode"`
+	Rules       []risk.Rule `json:"rules"`
+	Note        string      `json:"note"`
+}
+
+func (h *AdminRiskHandler) persistRiskPolicy(c *gin.Context, req riskPolicyCreateRequest, templateID string) {
 	var ok bool
 	req.Name, req.Description, req.Note, ok = validateRiskPolicyText(req.Name, req.Description, req.Note)
 	if !ok {
@@ -186,16 +183,72 @@ func (h *AdminRiskHandler) CreatePolicy(c *gin.Context) {
 	}
 	p.ActiveVersion = v
 	h.markPolicyCacheStale(c)
-	h.auditRisk(c, productID, "risk_policy", p.ID, "risk_policy_created", map[string]any{
+	changes := map[string]any{
 		"scope_type": p.ScopeType, "scope_id": p.ScopeID, "enabled": p.Enabled,
 		"priority": p.Priority, "mode": v.Mode, "rule_keys": riskPolicyRuleKeys(v.Rules),
 		"checksum": v.Checksum,
-	})
-	h.dispatchRiskEvent(c, model.EventRiskPolicyUpdated, productID, map[string]any{
+	}
+	eventData := map[string]any{
 		"policy_id": p.ID, "scope_type": p.ScopeType, "version": v.Version,
 		"mode": v.Mode, "enabled": p.Enabled, "rule_keys": riskPolicyRuleKeys(v.Rules),
-	})
+	}
+	if templateID != "" {
+		changes["template_id"] = templateID
+		eventData["template_id"] = templateID
+	}
+	h.auditRisk(c, productID, "risk_policy", p.ID, "risk_policy_created", changes)
+	h.dispatchRiskEvent(c, model.EventRiskPolicyUpdated, productID, eventData)
 	response.Created(c, p)
+}
+
+func (h *AdminRiskHandler) CreatePolicy(c *gin.Context) {
+	var req riskPolicyCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid request body")
+		return
+	}
+	h.persistRiskPolicy(c, req, "")
+}
+
+// ListPolicyTemplates returns static, observe-first scenario presets.
+// Templates are not stored or evaluated until an administrator creates
+// an ordinary versioned policy from one.
+func (h *AdminRiskHandler) ListPolicyTemplates(c *gin.Context) {
+	response.OK(c, gin.H{"templates": risk.PolicyTemplates()})
+}
+
+func (h *AdminRiskHandler) CreatePolicyFromTemplate(c *gin.Context) {
+	var req struct {
+		TemplateID  string `json:"template_id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		ScopeType   string `json:"scope_type"`
+		ScopeID     string `json:"scope_id"`
+		Enabled     bool   `json:"enabled"`
+		Priority    int    `json:"priority"`
+		Note        string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid request body")
+		return
+	}
+	templateID := strings.TrimSpace(req.TemplateID)
+	template, ok := risk.PolicyTemplateByID(templateID)
+	if !ok {
+		response.Err(c, http.StatusNotFound, "RISK_POLICY_TEMPLATE_NOT_FOUND", "risk policy template not found")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = template.Name
+	}
+	if strings.TrimSpace(req.Description) == "" {
+		req.Description = template.Summary
+	}
+	h.persistRiskPolicy(c, riskPolicyCreateRequest{
+		Name: req.Name, Description: req.Description, ScopeType: req.ScopeType,
+		ScopeID: req.ScopeID, Enabled: req.Enabled, Priority: req.Priority,
+		Mode: risk.ModeObserve, Rules: template.Rules, Note: req.Note,
+	}, templateID)
 }
 
 func (h *AdminRiskHandler) UpdatePolicy(c *gin.Context) {

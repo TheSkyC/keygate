@@ -1383,6 +1383,7 @@ func main() {
 		riskRead.GET("/risk/guardrails", adminRiskH.ListGuardrails)
 		riskRead.GET("/risk/device-transfer-policies", adminRiskH.ListDeviceTransferPolicies)
 		riskCatalog.GET("/risk/catalog", adminRiskH.RuleCatalog)
+		riskCatalog.GET("/risk/policy-templates", adminRiskH.ListPolicyTemplates)
 
 		// Raw IP/device evidence, case notes and IP-bearing restriction
 		// records require an explicit evidence capability or a system admin.
@@ -1417,6 +1418,7 @@ func main() {
 		riskPolicyRead.GET("/risk/policies/:id", adminRiskH.GetPolicy)
 		riskPolicyRead.GET("/risk/policies/:id/versions", adminRiskH.ListPolicyVersions)
 		riskPolicy.POST("/risk/policies", riskIdem, adminRiskH.CreatePolicy)
+		riskPolicy.POST("/risk/policies/from-template", riskIdem, adminRiskH.CreatePolicyFromTemplate)
 		riskPolicy.POST("/risk/policies/simulate", riskIdem, adminRiskH.SimulatePolicy)
 		riskPolicy.PATCH("/risk/policies/:id", adminRiskH.UpdatePolicy)
 		riskPolicy.DELETE("/risk/policies/:id", adminRiskH.DeletePolicy)

@@ -8032,6 +8032,36 @@ paths:
         "403": { $ref: "#/components/responses/AdminForbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /admin/risk/policy-templates:
+    get:
+      tags: [Admin Risk]
+      summary: List risk policy templates
+      description: |
+        Static observe-first scenario presets. Templates are not stored or
+        evaluated until an administrator creates an ordinary versioned policy
+        from one.
+      x-required-scopes: [admin, "risk:read", "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      responses:
+        "200":
+          description: Policy templates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    required: [templates]
+                    properties:
+                      templates:
+                        type: array
+                        items: { $ref: "#/components/schemas/RiskPolicyTemplate" }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /admin/risk/policies:
     get:
       tags: [Admin Risk]
@@ -8084,6 +8114,39 @@ paths:
         "400": { description: "`BAD_REQUEST`, `INVALID_RISK_SCOPE` or `INVALID_RISK_RULE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/AdminUnauthorized" }
         "403": { $ref: "#/components/responses/AdminForbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /admin/risk/policies/from-template:
+    post:
+      tags: [Admin Risk]
+      summary: Create a risk policy from a template
+      description: |
+        Creates an ordinary policy version from a static scenario preset and
+        forces `observe` mode. The resulting policy can be edited, simulated or
+        later switched to alert/enforce through the normal policy API.
+      x-required-scopes: [admin, "risk:policy:write"]
+      security: [{BearerAuth: []}, {CookieAuth: []}]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RiskPolicyFromTemplateInput" }
+      responses:
+        "201":
+          description: Policy created in observe mode
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  data: { $ref: "#/components/schemas/RiskPolicy" }
+        "400": { description: "`BAD_REQUEST` or `INVALID_RISK_SCOPE`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { $ref: "#/components/responses/AdminUnauthorized" }
+        "403": { $ref: "#/components/responses/AdminForbidden" }
+        "404": { description: "`RISK_POLICY_TEMPLATE_NOT_FOUND`", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /admin/risk/policies/simulate:
@@ -11486,6 +11549,40 @@ components:
           type: array
           maxItems: 50
           items: { $ref: "#/components/schemas/RiskRule" }
+        note: { type: string, maxLength: 1000 }
+
+    RiskPolicyTemplate:
+      type: object
+      required: [id, category, name, summary, mode, rules]
+      properties:
+        id: { type: string, maxLength: 80 }
+        category: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 120 }
+        summary: { type: string, maxLength: 1000 }
+        mode: { $ref: "#/components/schemas/RiskMode" }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/RiskRule" }
+
+    RiskPolicyFromTemplateInput:
+      type: object
+      required: [template_id, scope_type]
+      properties:
+        template_id: { type: string, minLength: 1, maxLength: 80 }
+        name:
+          type: string
+          maxLength: 120
+          description: Defaults to the template name.
+        description:
+          type: string
+          maxLength: 1000
+          description: Defaults to the template summary.
+        scope_type: { $ref: "#/components/schemas/RiskScopeType" }
+        scope_id:
+          type: string
+          description: Required for product, plan and license scopes; omit or leave empty for system scope.
+        enabled: { type: boolean }
+        priority: { type: integer, minimum: -1000, maximum: 1000, default: 0 }
         note: { type: string, maxLength: 1000 }
 
     RiskPolicyUpdateInput:

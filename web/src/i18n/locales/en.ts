@@ -2121,6 +2121,33 @@ const en = {
   "risk.error.escalationNotFound": "Risk ladder state not found.",
   "risk.error.guardrailBlocked":
     "This restriction is blocked by the active guardrail; provide a reason and explicitly override it.",
+  "risk.templates": "Templates",
+  "risk.templatesTitle": "Policy templates",
+  "risk.templatesDesc": "Start with a scenario preset, then adjust it as needed.",
+  "risk.preview": "Preview",
+  "risk.hidePreview": "Hide",
+  "risk.useTemplate": "Use template",
+  "risk.templateProductDefault": "The current product is selected by default.",
+  "risk.createFromTemplate": "Create from template",
+  "risk.templateStartsObserve": "Starts in observe mode",
+  "risk.clientVersionOptional": "Client version (optional)",
+  "risk.template.name.verify_failure_burst": "Verification failure burst",
+  "risk.template.summary.verify_failure_burst": "Watch repeated verification failures for one license.",
+  "risk.template.name.activation_burst": "Activation burst",
+  "risk.template.summary.activation_burst": "Watch unusually dense activation activity on one license.",
+  "risk.template.name.new_license_multipoint": "New license multipoint use",
+  "risk.template.summary.new_license_multipoint": "Watch a new license quickly appearing from multiple IPs.",
+  "risk.template.name.device_transfer_burst": "Device transfer burst",
+  "risk.template.summary.device_transfer_burst": "Watch repeated device releases; transfer policies still enforce.",
+  "risk.template.name.ip_verification_failure_burst": "IP verification failure burst",
+  "risk.template.summary.ip_verification_failure_burst": "Watch concentrated verification failures from one IP.",
+  "risk.template.name.shared_nat_compatibility": "Shared NAT compatibility",
+  "risk.template.summary.shared_nat_compatibility":
+    "Watch multi-license IP concentration while excluding labelled shared and trusted egress.",
+  "risk.template.name.license_geo_change": "License geography change",
+  "risk.template.summary.license_geo_change": "Watch one license appearing in multiple countries.",
+  "risk.template.name.client_version_drift": "Client version drift",
+  "risk.template.summary.client_version_drift": "Watch clients below the minimum or behind the latest stable release.",
 } as const
 
 export default en
