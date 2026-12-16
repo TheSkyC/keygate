@@ -431,6 +431,7 @@ type RiskCheckRequest struct {
 	IPAddress               string
 	DeviceRef               string
 	DeviceSeatMode          bool
+	ClientVersion           string
 }
 
 func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
@@ -439,6 +440,9 @@ func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
 	}
 	if req.Operation == risk.OperationDeactivate || req.Operation == risk.OperationFloatingCheckin {
 		return nil
+	}
+	if req.ClientVersion == "" {
+		req.ClientVersion = risk.ClientVersionFromContext(ctx)
 	}
 	start := time.Now()
 	defer func() { riskEvaluationDuration.Observe(time.Since(start).Seconds()) }()
@@ -485,7 +489,7 @@ func (s *RiskService) Enforce(ctx context.Context, req RiskCheckRequest) error {
 	}
 	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
 		LicenseID: req.LicenseID, ProductID: req.ProductID, PlanID: req.PlanID,
-		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef,
+		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef, ClientVersion: req.ClientVersion,
 		LicenseCreated: req.LicenseCreated, DeviceSeatMode: req.DeviceSeatMode,
 		Windows: windows, RuleKeys: ruleKeys,
 	})
@@ -839,6 +843,9 @@ func (s *RiskService) AssessSignal(ctx context.Context, req RiskCheckRequest, on
 	if s == nil || !s.enabled {
 		return nil
 	}
+	if req.ClientVersion == "" {
+		req.ClientVersion = risk.ClientVersionFromContext(ctx)
+	}
 	start := time.Now()
 	defer func() { riskEvaluationDuration.Observe(time.Since(start).Seconds()) }()
 	s.ensureCache(ctx)
@@ -867,7 +874,7 @@ func (s *RiskService) AssessSignal(ctx context.Context, req RiskCheckRequest, on
 	}
 	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
 		LicenseID: req.LicenseID, ProductID: req.ProductID, PlanID: req.PlanID,
-		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef,
+		IPAddress: req.IPAddress, DeviceRef: req.DeviceRef, ClientVersion: req.ClientVersion,
 		LicenseCreated: req.LicenseCreated, DeviceSeatMode: req.DeviceSeatMode,
 		Windows: windows, RuleKeys: ruleKeys,
 	})
@@ -914,18 +921,19 @@ func (s *RiskService) AssessSignal(ctx context.Context, req RiskCheckRequest, on
 // SimulateInput is an admin-only dry run. Supplying PolicyID simulates
 // that policy's active version; otherwise Rules/Mode are used directly.
 type SimulateInput struct {
-	PolicyID  string
-	Mode      string
-	Rules     []risk.Rule
-	ScopeType string
-	ScopeID   string
-	LicenseID string
-	ProductID string
-	PlanID    string
-	Operation string
-	IPAddress string
-	DeviceRef string
-	Metrics   map[string]any
+	PolicyID      string
+	Mode          string
+	Rules         []risk.Rule
+	ScopeType     string
+	ScopeID       string
+	LicenseID     string
+	ProductID     string
+	PlanID        string
+	Operation     string
+	IPAddress     string
+	DeviceRef     string
+	ClientVersion string
+	Metrics       map[string]any
 }
 
 type SimulateResult struct {
@@ -1053,8 +1061,8 @@ func (s *RiskService) Simulate(ctx context.Context, in SimulateInput) (*Simulate
 	}
 	metrics, err := s.store.RiskMetricsFor(ctx, store.RiskMetricQuery{
 		LicenseID: in.LicenseID, ProductID: in.ProductID, PlanID: in.PlanID,
-		IPAddress: in.IPAddress, DeviceRef: in.DeviceRef, LicenseCreated: created,
-		DeviceSeatMode: seatMode, Windows: windows, RuleKeys: ruleKeys,
+		IPAddress: in.IPAddress, DeviceRef: in.DeviceRef, ClientVersion: in.ClientVersion,
+		LicenseCreated: created, DeviceSeatMode: seatMode, Windows: windows, RuleKeys: ruleKeys,
 	})
 	if err != nil {
 		return nil, apperr.Internal(err)

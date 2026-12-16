@@ -397,18 +397,19 @@ func (h *AdminRiskHandler) ListPolicyVersions(c *gin.Context) {
 
 func (h *AdminRiskHandler) SimulatePolicy(c *gin.Context) {
 	var req struct {
-		PolicyID  string         `json:"policy_id"`
-		Mode      string         `json:"mode"`
-		Rules     []risk.Rule    `json:"rules"`
-		ScopeType string         `json:"scope_type"`
-		ScopeID   string         `json:"scope_id"`
-		LicenseID string         `json:"license_id"`
-		ProductID string         `json:"product_id"`
-		PlanID    string         `json:"plan_id"`
-		Operation string         `json:"operation"`
-		IPAddress string         `json:"ip_address"`
-		DeviceRef string         `json:"device_ref"`
-		Metrics   map[string]any `json:"metrics"`
+		PolicyID      string         `json:"policy_id"`
+		Mode          string         `json:"mode"`
+		Rules         []risk.Rule    `json:"rules"`
+		ScopeType     string         `json:"scope_type"`
+		ScopeID       string         `json:"scope_id"`
+		LicenseID     string         `json:"license_id"`
+		ProductID     string         `json:"product_id"`
+		PlanID        string         `json:"plan_id"`
+		Operation     string         `json:"operation"`
+		IPAddress     string         `json:"ip_address"`
+		DeviceRef     string         `json:"device_ref"`
+		ClientVersion string         `json:"client_version"`
+		Metrics       map[string]any `json:"metrics"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request body")
@@ -467,7 +468,7 @@ func (h *AdminRiskHandler) SimulatePolicy(c *gin.Context) {
 		ScopeType: req.ScopeType, ScopeID: req.ScopeID,
 		LicenseID: req.LicenseID, ProductID: req.ProductID, PlanID: req.PlanID,
 		Operation: req.Operation, IPAddress: req.IPAddress, DeviceRef: req.DeviceRef,
-		Metrics: req.Metrics,
+		ClientVersion: req.ClientVersion, Metrics: req.Metrics,
 	})
 	if err != nil {
 		writeAppErr(c, err)

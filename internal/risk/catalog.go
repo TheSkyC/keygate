@@ -93,6 +93,24 @@ var catalog = map[string]RuleDefinition{
 		Fields:      []string{"distinct_countries", "distinct_regions", "distinct_ips", "license_age_minutes"},
 		Severity:    SeverityMedium,
 	},
+	"client.outdated_version": {
+		Key: "client.outdated_version", Category: "client", Subject: SubjectLicense,
+		Description: "Client reports a version older than the latest published release",
+		Fields: []string{
+			"client_version", "client_version_known", "client_outdated",
+			"latest_release_version", "request_count",
+		},
+		Severity: SeverityLow,
+	},
+	"client.unsupported_version": {
+		Key: "client.unsupported_version", Category: "client", Subject: SubjectLicense,
+		Description: "Client reports a version below the product's minimum supported version",
+		Fields: []string{
+			"client_version", "client_version_known", "client_below_supported",
+			"minimum_supported_version", "request_count",
+		},
+		Severity: SeverityMedium,
+	},
 	"license.new_and_multipoint": {
 		Key: "license.new_and_multipoint", Category: "license", Subject: SubjectLicense,
 		Description: "New license used from multiple IPs/devices at once",
@@ -131,7 +149,7 @@ var catalogOrder = []string{
 	"device.multi_license", "device.ip_volatility", "ip.verify_fail_burst",
 	"license.verify_fail_burst", "license.activation_burst",
 	"network.hosting_or_proxy", "network.geo_context", "license.geo_change",
-	"license.new_and_multipoint",
+	"client.outdated_version", "client.unsupported_version", "license.new_and_multipoint",
 	"seat.transfer_burst", "ip.seat_transfer_burst", "license.device_churn",
 	"device.multi_license_transfer",
 }

@@ -317,6 +317,17 @@ each route requires.
   `organization`, `region` and the shared/trusted network flags are
   available to `network.geo_context` and `license.geo_change`; neither is
   a hard geo-block or a replacement for the CIDR allowlist.
+- Clients may send an optional `X-Keygate-Client-Version` header on
+  `/trial/start` and the risk-evaluated `/license/*` calls (`activate`,
+  `verify`, `entitlements`, `usage`, `usage/status`, `floating/checkout`,
+  `floating/heartbeat`, `download`). A valid plain or `v`-prefixed
+  semantic version is normalized; missing or invalid values are ignored
+  and never block a request. The rules `client.outdated_version` and
+  `client.unsupported_version` expose advisory metrics such as
+  `client_version_known`, `client_below_supported` and `client_outdated`.
+  This signal does not replace the product's `minimum_supported_version`
+  gate or the release feed; all matching actions still follow the
+  policy's `observe` / `alert` / `enforce` mode.
 - `POST /license/deactivate` and `POST /license/floating/checkin` are
   exempt from dynamic restrictions so the risk engine cannot trap a
   customer's cleanup path. Device activation releases are still subject

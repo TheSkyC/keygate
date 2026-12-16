@@ -823,6 +823,7 @@ func main() {
 	// (a customer's backend querying license state).
 	licRateLimit := max(cfg.RateLimitAPI*2, 120)
 	lic := v1.Group("/license",
+		middleware.CaptureClientVersion(),
 		middleware.LicenseBruteForceGuard(bf),
 		middleware.RateLimitByIPScoped("license", licRateLimit, time.Minute))
 	{
@@ -874,6 +875,7 @@ func main() {
 	// A keyless app renews its token here at every start, so it gets the
 	// license endpoints' budget (in its own bucket), not a sign-up's.
 	v1.POST("/trial/start",
+		middleware.CaptureClientVersion(),
 		middleware.RateLimitByIPScoped("trial-start", licRateLimit, time.Minute),
 		middleware.EmergencyGuard(emergencySvc, emergency.OperationActivate),
 		licenseH.StartTrial)

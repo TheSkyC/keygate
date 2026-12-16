@@ -33,6 +33,7 @@ type RiskMetricQuery struct {
 	PlanID         string
 	IPAddress      string
 	DeviceRef      string
+	ClientVersion  string
 	LicenseCreated time.Time
 	DeviceSeatMode bool
 	Windows        []string
@@ -630,7 +631,72 @@ func (s *Store) RiskMetricsFor(ctx context.Context, q RiskMetricQuery) (risk.Met
 	if err := s.addCustomSignalMetrics(ctx, q, windows, now, out); err != nil {
 		return nil, err
 	}
+	s.addClientVersionMetrics(ctx, q, windows, out)
 	return out, nil
+}
+
+// addClientVersionMetrics is intentionally best-effort: five of the six
+// facts it needs come from optional product/release configuration, and a
+// lookup failure must leave unknown values unmatched rather than failing
+// the whole risk evaluation. The query runs only when a policy actually
+// references a client-version rule.
+func (s *Store) addClientVersionMetrics(ctx context.Context, q RiskMetricQuery, windows []string, out risk.MetricsByWindow) {
+	if q.ProductID == "" || !hasAnyRule(q.RuleKeys, "client.outdated_version", "client.unsupported_version") {
+		return
+	}
+	clientVersion, clientKnown := risk.NormalizeClientVersion(q.ClientVersion)
+	minimumRaw := ""
+	if err := s.DB.NewRaw(`SELECT minimum_supported_version FROM products WHERE id = ?`, q.ProductID).Scan(ctx, &minimumRaw); err != nil {
+		minimumRaw = ""
+	}
+	minimumVersion, minimumKnown := risk.NormalizeClientVersion(minimumRaw)
+
+	latestVersion := ""
+	if hasAnyRule(q.RuleKeys, "client.outdated_version") {
+		rows, err := s.LatestPublishedVersions(ctx, q.ProductID)
+		if err == nil {
+			best, stable := "", ""
+			for _, row := range rows {
+				v, ok := risk.NormalizeClientVersion(row.Version)
+				if !ok {
+					continue
+				}
+				if best == "" || risk.ClientVersionBelow(best, v) {
+					best = v
+				}
+				if row.Channel == model.ReleaseChannelStable &&
+					(stable == "" || risk.ClientVersionBelow(stable, v)) {
+					stable = v
+				}
+			}
+			latestVersion = stable
+			if latestVersion == "" {
+				latestVersion = best
+			}
+		}
+	}
+
+	for _, w := range windows {
+		m := out[w]
+		m["client_version_known"] = clientKnown
+		m["client_below_supported"] = false
+		m["client_outdated"] = false
+		if clientKnown {
+			m["client_version"] = clientVersion
+		}
+		if minimumKnown {
+			m["minimum_supported_version"] = minimumVersion
+			if clientKnown {
+				m["client_below_supported"] = risk.ClientVersionBelow(clientVersion, minimumVersion)
+			}
+		}
+		if latestVersion != "" {
+			m["latest_release_version"] = latestVersion
+			if clientKnown {
+				m["client_outdated"] = risk.ClientVersionBelow(clientVersion, latestVersion)
+			}
+		}
+	}
 }
 
 func hasAnyRule(keys []string, wanted ...string) bool {

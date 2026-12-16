@@ -420,6 +420,8 @@ paths:
         not available to it. Compute the identifier from the machine at
         every start; see docs/device-trials.md.
       security: []
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -612,6 +614,7 @@ paths:
         - Supports the `Idempotency-Key` header for safe retries
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -718,6 +721,8 @@ paths:
         `nonce` is optional. When supplied, it is validated as an
         8-128 character base64url string and copied into the signed
         token's `nce` field. When omitted, the server generates it.
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -842,6 +847,8 @@ paths:
         With `feature`, only that feature is returned; a feature the
         license does not have gives an empty `features` object, not an
         error.
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -898,6 +905,7 @@ paths:
         Also reachable from a portal session as `POST /portal/usage`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -972,6 +980,8 @@ paths:
 
         Also reachable from a portal session as `POST
         /portal/usage/status`.
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -1029,6 +1039,7 @@ paths:
         - Supports the `Idempotency-Key` header
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -1140,6 +1151,8 @@ paths:
         before continuing. A member's key renews only that member's
         session; another's answers the same. `identifier` is trimmed first; blank or longer
         than 256 bytes is refused with 400.
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -1211,6 +1224,8 @@ paths:
         (`darwin-aarch64`, `darwin-x86_64`, `windows-x86_64`,
         `windows-aarch64`, `linux-x86_64`, `linux-aarch64`,
         `linux-armv7`).
+      parameters:
+        - $ref: "#/components/parameters/ClientVersionHeader"
       requestBody:
         required: true
         content:
@@ -9641,6 +9656,19 @@ components:
         Same key and same body replays the stored response (2xx or 4xx)
         for 24 hours. Keys are shared by all callers of the endpoint, so
         use random ones (UUIDv4). See Idempotency in the top-level docs.
+    ClientVersionHeader:
+      in: header
+      name: X-Keygate-Client-Version
+      required: false
+      description: |
+        Optional semantic version of the calling SDK or app (plain or
+        `v`-prefixed, with optional prerelease/build metadata). Used only
+        as an advisory signal for risk rules. Missing, malformed or
+        unsupported values are ignored and never block a request.
+      schema:
+        type: string
+        maxLength: 64
+        example: "2.4.1"
     RiskSignalIdempotencyKey:
       in: header
       name: Idempotency-Key
@@ -12036,6 +12064,10 @@ components:
         license_id: { type: string, format: uuid }
         product_id: { type: string, format: uuid }
         plan_id: { type: string, format: uuid }
+        client_version:
+          type: string
+          maxLength: 64
+          description: Optional semantic version used as the advisory client-version signal.
         operation:
           type: string
           enum: [activate, seat_claim, verify, usage, entitlement, floating_checkout, floating_heartbeat, download, feed, deactivate, floating_checkin, auth_failure]

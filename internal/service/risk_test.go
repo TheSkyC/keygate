@@ -318,3 +318,71 @@ func TestRiskGeoEnrichmentFeedsIPAndLicenseMetrics(t *testing.T) {
 		t.Fatalf("geo metrics = %#v", window)
 	}
 }
+
+func TestRiskClientVersionSignalsAndObserveRule(t *testing.T) {
+	s := setupDeviceSeatServiceDB(t)
+	defer s.Close()
+	ctx := context.Background()
+	_, lic := deviceSeatServiceFixture(t, s, ctx, 2)
+	if _, err := s.DB.NewRaw(`UPDATE products SET minimum_supported_version = '2.0.0' WHERE id = ?`, lic.ProductID).Exec(ctx); err != nil {
+		t.Fatalf("set product minimum version: %v", err)
+	}
+	if _, err := s.DB.NewRaw(`INSERT INTO releases
+		(id, product_id, version, channel, status, published_at)
+		VALUES (?, ?, '2.5.0', 'stable', 'published', now())`,
+		"rel-risk-client-"+lic.ID, lic.ProductID).Exec(ctx); err != nil {
+		t.Fatalf("insert published release: %v", err)
+	}
+
+	metrics, err := s.RiskMetricsFor(ctx, store.RiskMetricQuery{
+		LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID, ClientVersion: "1.9.0",
+		Windows: []string{"15m"}, RuleKeys: []string{"client.outdated_version", "client.unsupported_version"},
+	})
+	if err != nil {
+		t.Fatalf("risk metrics: %v", err)
+	}
+	window := metrics["15m"]
+	if window["client_version"] != "1.9.0" || window["client_version_known"] != true ||
+		window["client_outdated"] != true || window["client_below_supported"] != true ||
+		window["minimum_supported_version"] != "2.0.0" || window["latest_release_version"] != "2.5.0" {
+		t.Fatalf("client version metrics = %#v", window)
+	}
+
+	createRiskPolicyFixture(t, s, risk.ScopeLicense, lic.ID, risk.ModeObserve, []risk.Rule{{
+		RuleKey: "client.unsupported_version",
+		Conditions: risk.Condition{
+			Field: "client_below_supported", Op: "eq", Value: true,
+		},
+		ScoreDelta: 15, Actions: []string{risk.ActionNotify},
+	}})
+	rs := newTestRiskService(t, s)
+	clientCtx := risk.WithClientVersion(ctx, "1.9.0")
+	if err := rs.Enforce(clientCtx, RiskCheckRequest{
+		LicenseID: lic.ID, ProductID: lic.ProductID, PlanID: lic.PlanID,
+		Operation: risk.OperationVerify, IPAddress: "203.0.113.41",
+	}); err != nil {
+		t.Fatalf("observe client version rule must not block: %v", err)
+	}
+	events, total, err := s.ListRiskEvents(ctx, store.RiskEventFilter{
+		LicenseID: lic.ID, RuleKey: "client.unsupported_version", Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("list client version events: %v", err)
+	}
+	if total != 1 || len(events) != 1 || events[0].Decision != risk.DecisionObserve {
+		t.Fatalf("client version events = total %d %+v", total, events)
+	}
+
+	// Missing or malformed versions must leave every comparison false.
+	unknown, err := s.RiskMetricsFor(ctx, store.RiskMetricQuery{
+		ProductID: lic.ProductID, ClientVersion: "not-a-version",
+		Windows: []string{"15m"}, RuleKeys: []string{"client.unsupported_version"},
+	})
+	if err != nil {
+		t.Fatalf("unknown client version metrics: %v", err)
+	}
+	if window := unknown["15m"]; window["client_version_known"] != false ||
+		window["client_below_supported"] != false || window["client_outdated"] != false {
+		t.Fatalf("unknown client version should fail open: %#v", window)
+	}
+}
